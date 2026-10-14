@@ -69,7 +69,7 @@ void setup() {
   Serial.println("sampling 5 s ...");
   Window w;
   collect(w, 5000);
-  Serial.printf("min %u  max %u  avg %.1f  conversions/s %.0f (asked for %u)\n", w.min, w.max,
+  Serial.printf("min %u  max %u  avg %.1f  conversions/s %.0f (asked for %u)\n", (unsigned)w.min, (unsigned)w.max,
                 double(w.sum) / w.n, w.n / 5.0, SAMPLE_RATE_HZ * ADC_OVERSAMPLE);
   Serial.println("live level (peak-to-peak), talk to the mic:");
 }
@@ -83,6 +83,6 @@ void loop() {
   int len = min<uint32_t>(40, pp * 40 / 4095);
   memset(bar, '#', len);
   bar[len] = 0;
-  Serial.printf("avg %4.0f  p-p %4u  %s%s\n", double(w.sum) / w.n, pp, bar,
+  Serial.printf("avg %4.0f  p-p %4u  %s%s\n", double(w.sum) / w.n, (unsigned)pp, bar,
                 (w.min == 0 || w.max == 4095) ? "  CLIPPING" : "");
 }

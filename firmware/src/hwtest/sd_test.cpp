@@ -59,7 +59,7 @@ void speedTest() {
   SD.remove("/SPEED.BIN");
   free(buf);
   Serial.printf("write speed %.0f KB/s (recording needs 32 KB/s), worst 16 KB write %u ms\n",
-                total / 1024.0f / (ms / 1000.0f), worst);
+                total / 1024.0f / (ms / 1000.0f), (unsigned)worst);
 }
 
 }  // namespace

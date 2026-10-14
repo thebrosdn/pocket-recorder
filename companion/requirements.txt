@@ -1,0 +1,8 @@
+numpy
+faster-whisper
+anthropic
+pydantic
+# optional: --denoise
+noisereduce
+# optional: --engine openai
+openai

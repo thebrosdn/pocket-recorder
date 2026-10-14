@@ -1,0 +1,8 @@
+firmware/.pio/
+firmware/.vscode/
+__pycache__/
+*.pyc
+.venv/
+.env
+*.wav
+*.WAV

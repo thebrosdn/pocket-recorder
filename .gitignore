@@ -6,3 +6,5 @@ __pycache__/
 .env
 *.wav
 *.WAV
+webapp/node_modules/
+webapp/dist/

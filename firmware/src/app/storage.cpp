@@ -3,6 +3,8 @@
 #include <SD.h>
 #include <SPI.h>
 
+#include <algorithm>
+
 #include "config.h"
 
 namespace storage {
@@ -69,6 +71,44 @@ void unmount() {
 }
 
 bool mounted() { return g_mounted; }
+
+bool isRecordingName(const char* name) { return parseIndex(name) != 0; }
+
+std::vector<Entry> listRecordings() {
+  std::vector<Entry> out;
+  if (!g_mounted) return out;
+  File root = SD.open("/");
+  if (!root) return out;
+  for (File f = root.openNextFile(); f; f = root.openNextFile()) {
+    const char* n = f.name();
+    if (*n == '/') n++;
+    if (f.isDirectory() || !parseIndex(n)) continue;
+    Entry e;
+    strlcpy(e.name, n, sizeof e.name);
+    e.size = f.size();
+    out.push_back(e);
+  }
+  std::sort(out.begin(), out.end(),
+            [](const Entry& a, const Entry& b) { return strcasecmp(a.name, b.name) < 0; });
+  return out;
+}
+
+bool removeRecording(const char* name) {
+  if (!g_mounted || !parseIndex(name)) return false;
+  char path[20];
+  snprintf(path, sizeof path, "/%s", *name == '/' ? name + 1 : name);
+  return SD.remove(path);
+}
+
+File openRecording(const char* name) {
+  if (!g_mounted || !parseIndex(name)) return File();
+  char path[20];
+  snprintf(path, sizeof path, "/%s", *name == '/' ? name + 1 : name);
+  return SD.open(path, FILE_READ);
+}
+
+uint64_t totalBytes() { return g_mounted ? SD.totalBytes() : 0; }
+uint64_t usedBytes() { return g_mounted ? SD.usedBytes() : 0; }
 
 bool openNextRecording(File& f, char* name, size_t nameLen) {
   if (!g_mounted) return false;

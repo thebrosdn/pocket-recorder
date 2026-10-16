@@ -1,8 +1,9 @@
 # Pocket recorder
 
 Pocket voice recorder and note taker on a Seeed XIAO ESP32S3 Sense with a MAX9814 mic.
-Press REC and it records 16 kHz mono WAV to microSD. On a computer, a Python script
-transcribes the recordings with Whisper and has Claude write notes.
+Press REC and it records 16 kHz mono WAV to microSD. Press PWR and it opens its own Wi-Fi.
+Your phone saves the recordings from there, and the PocketRec web app transcribes them with
+Whisper and has Claude write notes. A Python script does the same job on a computer.
 
 The full hardware brief is in [docs/BRIEF.md](docs/BRIEF.md).
 
@@ -11,7 +12,8 @@ firmware/    PlatformIO project (Arduino core 3.x)
   include/config.h     every pin, gain, filter, timeout and LED constant
   src/app/             the recorder firmware
   src/hwtest/          bring-up sketches for the first three steps
-companion/   notes.py: WAV -> transcript -> notes
+webapp/      phone app (Vite + TypeScript, installable to the Home Screen)
+companion/   notes.py: WAV -> transcript -> notes on a computer
 docs/        project brief
 ```
 
@@ -34,17 +36,33 @@ while plugging in USB.
 | Action | Result |
 |---|---|
 | REC press | start / stop recording (LED solid while recording) |
-| PWR short press | card check: two quick blinks = OK; retries a missing card |
+| PWR short press | Wi-Fi sync on / off (see below) |
+| REC press in Wi-Fi sync | Wi-Fi off, start recording |
 | PWR hold 1.5 s | stop recording if needed, one blink, deep sleep |
 | PWR press while asleep | wake (long blink at boot) |
-| 5 min idle | deep sleep |
+| 5 min idle | deep sleep (Wi-Fi sync turns itself off after 10 min unused) |
 
 | LED | Meaning |
 |---|---|
 | one long blink | booting |
 | short blink every 3 s | idle, ready |
 | solid | recording |
+| two short blinks every 2 s | Wi-Fi sync on |
 | three fast blinks, repeating | SD card missing or failed |
+
+### Getting recordings onto your phone
+
+1. Press **PWR** once. The LED starts double-blinking.
+2. On the phone, join the Wi-Fi **PocketRec-XXXX** (password `WIFI_AP_PASSWORD` in
+   `config.h`, `pocketrec` until you change it).
+3. The recorder's page pops up by itself. iOS can't save files from that pop-up, so tap
+   **Done**, open **Safari**, and go to **192.168.4.1**.
+4. Tap **Save as ZIP**. It lands in Files → Downloads.
+5. Rejoin your normal Wi-Fi, open the PocketRec app, tap **Import** and pick the ZIP.
+6. Once it's imported, you can delete the files from the recorder on the same page.
+
+The ZIP is uncompressed and streamed straight off the card (about 1 MB/s or more), so an
+hour of audio (about 115 MB) takes a minute or two.
 
 Files are `REC0001.WAV`, `REC0002.WAV`, ... in the card root. The header is rewritten every
 5 s, so a dead battery loses at most the last few seconds. The companion script also reads
@@ -58,6 +76,30 @@ gain, and soft-limits peaks above 24000 so loud close speech never hard-clips. S
 through a 256 KB stream buffer in PSRAM (about 8 s of audio) to a writer task that writes
 16 KB blocks to the card. A slow SD write can't stall sampling; if the buffer ever
 overflows, the dropped samples are counted and printed when recording stops.
+
+## Phone app
+
+`webapp/` is a static web app with no server of its own. Recordings, transcripts and
+notes are kept in the phone's browser storage (IndexedDB), and audio is sent only to
+OpenAI (Whisper) and notes requests only to Anthropic, using your own keys entered in
+Settings.
+
+```bash
+cd webapp
+npm install
+npm run dev
+```
+
+`npm run build` writes the static site to `webapp/dist/`, which can be hosted anywhere.
+Open it in Safari and use **Share → Add to Home Screen**. Safari can clear storage for
+websites you haven't visited in a while, but Home Screen apps keep it.
+
+- Import takes the recorder's ZIP or loose WAV files and skips anything already imported.
+- Each recording is sent to Whisper in ~10 minute parts (split at quiet points and
+  volume-normalised), then the transcript goes to Claude (`claude-opus-5-5`) for a title,
+  summary, key points and action items.
+- Keep the app open while it works. It keeps the screen awake so iOS doesn't pause it.
+- Notes can be copied as Markdown or shared. Tap a transcript timestamp to play from there.
 
 ## Companion script
 

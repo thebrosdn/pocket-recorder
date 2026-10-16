@@ -3,7 +3,21 @@
 
 #include <FS.h>
 
+#include <vector>
+
 namespace storage {
+
+struct Entry {
+  char name[16];  // "REC0001.WAV", no leading slash
+  uint32_t size;
+};
+
+bool isRecordingName(const char* name);  // REC####.WAV, with or without "/"
+std::vector<Entry> listRecordings();     // sorted by name
+bool removeRecording(const char* name);  // refuses anything but REC####.WAV
+File openRecording(const char* name);
+uint64_t totalBytes();
+uint64_t usedBytes();
 
 bool mount();              // (re)mounts the card and rescans file numbers
 void unmount();

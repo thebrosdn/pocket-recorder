@@ -61,5 +61,11 @@ void StatusLed::update(uint32_t now) {
       write(t < burst && t % blink < LED_ERR_ON_MS);
       break;
     }
+    case WIFI: {
+      const uint32_t blink = LED_WIFI_ON_MS + LED_WIFI_GAP_MS;
+      uint32_t t = now % LED_WIFI_PERIOD_MS;
+      write(t < 2 * blink && t % blink < LED_WIFI_ON_MS);
+      break;
+    }
   }
 }

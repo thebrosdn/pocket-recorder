@@ -5,7 +5,7 @@
 
 class StatusLed {
  public:
-  enum Mode : uint8_t { OFF, SOLID, IDLE, SD_ERROR };
+  enum Mode : uint8_t { OFF, SOLID, IDLE, SD_ERROR, WIFI };
 
   void begin(uint8_t pin);
   void setMode(Mode m) { mode_ = m; }

@@ -1,0 +1,491 @@
+//! Tauri commands and events over pocketrec-core.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use pocketrec_core::db::{self, Page, PageSummary, Question, Recording, Segment, Task, TaskPatch};
+use pocketrec_core::device::{self, CardInfo, RemoteFile};
+use pocketrec_core::import::{self, ImportOutcome};
+use pocketrec_core::jobs::{JobEvent, Worker, WorkerHandle};
+use pocketrec_core::llm::{self, Provider, ProviderCheck};
+use pocketrec_core::models::{self, ModelStatus};
+use pocketrec_core::recipes::{self, Recipe};
+use pocketrec_core::{transcribe, Library};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+struct AppState {
+    lib: Library,
+    worker: WorkerHandle,
+}
+
+type Res<T> = Result<T, String>;
+
+fn errs(e: anyhow::Error) -> String {
+    format!("{e:#}")
+}
+
+// ---------------------------------------------------------------- app
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppInfo {
+    version: String,
+    library_path: String,
+    gpu_build: bool,
+    pending_jobs: i64,
+}
+
+#[tauri::command(async)]
+fn app_info(app: AppHandle, state: State<'_, AppState>) -> Res<AppInfo> {
+    let conn = state.lib.connect().map_err(errs)?;
+    Ok(AppInfo {
+        version: app.package_info().version.to_string(),
+        library_path: state.lib.root().to_string_lossy().into_owned(),
+        gpu_build: transcribe::gpu_compiled(),
+        pending_jobs: db::pending_jobs(&conn).map_err(errs)?,
+    })
+}
+
+#[tauri::command(async)]
+fn get_settings(state: State<'_, AppState>) -> Res<serde_json::Map<String, serde_json::Value>> {
+    let conn = state.lib.connect().map_err(errs)?;
+    db::all_settings(&conn).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Res<()> {
+    let conn = state.lib.connect().map_err(errs)?;
+    db::set_setting(&conn, &key, &value).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn list_recipes() -> Vec<Recipe> {
+    recipes::RECIPES.to_vec()
+}
+
+// ---------------------------------------------------------------- pages
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PageBundle {
+    page: Page,
+    recording: Option<Recording>,
+    segments: Vec<Segment>,
+    tasks: Vec<Task>,
+    questions: Vec<Question>,
+    audio_path: Option<String>,
+}
+
+#[tauri::command(async)]
+fn open_page(state: State<'_, AppState>, page_id: String) -> Res<PageBundle> {
+    let conn = state.lib.connect().map_err(errs)?;
+    let page = db::get_page(&conn, &page_id).map_err(errs)?;
+    let recording = db::recording_for_page(&conn, &page_id).map_err(errs)?;
+    let segments = match &recording {
+        Some(r) => db::list_segments(&conn, &r.id).map_err(errs)?,
+        None => vec![],
+    };
+    let audio_path = recording.as_ref().map(|r| state.lib.resolve(&r.file_path).to_string_lossy().into_owned());
+    Ok(PageBundle {
+        tasks: db::list_tasks_for_page(&conn, &page_id).map_err(errs)?,
+        questions: db::list_questions_for_page(&conn, &page_id).map_err(errs)?,
+        page,
+        recording,
+        segments,
+        audio_path,
+    })
+}
+
+#[tauri::command(async)]
+fn list_pages(state: State<'_, AppState>) -> Res<Vec<PageSummary>> {
+    let conn = state.lib.connect().map_err(errs)?;
+    db::list_note_pages(&conn).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn create_page(state: State<'_, AppState>, title: String, parent_id: Option<String>) -> Res<Page> {
+    let conn = state.lib.connect().map_err(errs)?;
+    db::create_page(&conn, &title, "note", parent_id.as_deref()).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn update_page_title(state: State<'_, AppState>, id: String, title: String) -> Res<()> {
+    let conn = state.lib.connect().map_err(errs)?;
+    db::update_page_title(&conn, &id, &title).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn update_page_icon(state: State<'_, AppState>, id: String, icon: Option<String>) -> Res<()> {
+    let conn = state.lib.connect().map_err(errs)?;
+    db::update_page_icon(&conn, &id, icon.as_deref()).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn update_page_content(state: State<'_, AppState>, id: String, content: String, by_user: bool) -> Res<()> {
+    let conn = state.lib.connect().map_err(errs)?;
+    db::update_page_content(&conn, &id, &content, by_user).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn reset_page_notes(state: State<'_, AppState>, id: String) -> Res<()> {
+    let conn = state.lib.connect().map_err(errs)?;
+    db::reset_page_content(&conn, &id).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn delete_page(state: State<'_, AppState>, id: String) -> Res<()> {
+    let conn = state.lib.connect().map_err(errs)?;
+    if let Some(rec) = db::recording_for_page(&conn, &id).map_err(errs)? {
+        return delete_recording_inner(&state.lib, &rec.id);
+    }
+    db::delete_page(&conn, &id).map_err(errs)
+}
+
+// ---------------------------------------------------------------- recordings
+
+#[tauri::command(async)]
+fn list_recordings(state: State<'_, AppState>) -> Res<Vec<Recording>> {
+    let conn = state.lib.connect().map_err(errs)?;
+    db::list_recordings(&conn).map_err(errs)
+}
+
+fn delete_recording_inner(lib: &Library, id: &str) -> Res<()> {
+    let conn = lib.connect().map_err(errs)?;
+    if let Some(rel) = db::delete_recording(&conn, id).map_err(errs)? {
+        let _ = std::fs::remove_file(lib.resolve(&rel));
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn delete_recording(state: State<'_, AppState>, id: String) -> Res<()> {
+    delete_recording_inner(&state.lib, &id)
+}
+
+#[tauri::command(async)]
+fn regenerate(state: State<'_, AppState>, id: String, recipe: Option<String>, reset_notes: bool) -> Res<()> {
+    let conn = state.lib.connect().map_err(errs)?;
+    let recipe = recipe.filter(|r| recipes::get(r).is_some());
+    db::set_recipe(&conn, &id, recipe.as_deref()).map_err(errs)?;
+    if reset_notes {
+        let rec = db::get_recording(&conn, &id).map_err(errs)?;
+        db::reset_page_content(&conn, &rec.page_id).map_err(errs)?;
+    }
+    db::enqueue(&conn, &id, "generate").map_err(errs)?;
+    db::set_status(&conn, &id, "queued", 0, None).map_err(errs)?;
+    state.worker.kick();
+    Ok(())
+}
+
+/// Starts again from the step that failed.
+#[tauri::command(async)]
+fn retry(state: State<'_, AppState>, id: String) -> Res<()> {
+    let conn = state.lib.connect().map_err(errs)?;
+    let has_transcript = !db::list_segments(&conn, &id).map_err(errs)?.is_empty();
+    db::enqueue(&conn, &id, if has_transcript { "generate" } else { "transcribe" }).map_err(errs)?;
+    db::set_status(&conn, &id, "queued", 0, None).map_err(errs)?;
+    state.worker.kick();
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn retranscribe(state: State<'_, AppState>, id: String) -> Res<()> {
+    let conn = state.lib.connect().map_err(errs)?;
+    db::enqueue(&conn, &id, "transcribe").map_err(errs)?;
+    db::set_status(&conn, &id, "queued", 0, None).map_err(errs)?;
+    state.worker.kick();
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn set_recorded_at(state: State<'_, AppState>, id: String, at: Option<i64>) -> Res<()> {
+    let conn = state.lib.connect().map_err(errs)?;
+    db::set_recorded_at(&conn, &id, at).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn update_segment(state: State<'_, AppState>, id: i64, text: String) -> Res<()> {
+    let conn = state.lib.connect().map_err(errs)?;
+    db::update_segment(&conn, id, &text).map_err(errs)
+}
+
+// ---------------------------------------------------------------- tasks and questions
+
+#[tauri::command(async)]
+fn list_tasks(state: State<'_, AppState>) -> Res<Vec<Task>> {
+    let conn = state.lib.connect().map_err(errs)?;
+    db::list_all_tasks(&conn).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn add_task(state: State<'_, AppState>, page_id: Option<String>, text: String) -> Res<Task> {
+    let conn = state.lib.connect().map_err(errs)?;
+    let rec_id = match &page_id {
+        Some(p) => db::recording_for_page(&conn, p).map_err(errs)?.map(|r| r.id),
+        None => None,
+    };
+    db::add_task(&conn, page_id.as_deref(), rec_id.as_deref(), &text).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn update_task(state: State<'_, AppState>, id: String, patch: TaskPatch) -> Res<()> {
+    let conn = state.lib.connect().map_err(errs)?;
+    db::update_task(&conn, &id, &patch).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn delete_task(state: State<'_, AppState>, id: String) -> Res<()> {
+    let conn = state.lib.connect().map_err(errs)?;
+    db::delete_task(&conn, &id).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn delete_question(state: State<'_, AppState>, id: String) -> Res<()> {
+    let conn = state.lib.connect().map_err(errs)?;
+    db::delete_question(&conn, &id).map_err(errs)
+}
+
+// ---------------------------------------------------------------- import
+
+fn expand(paths: &[String]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for p in paths {
+        let p = PathBuf::from(p);
+        if p.is_dir() {
+            if let Ok(rd) = std::fs::read_dir(&p) {
+                let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|f| import::is_audio(f)).collect();
+                files.sort();
+                out.extend(files);
+            }
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}
+
+#[tauri::command(async)]
+fn import_paths(app: AppHandle, state: State<'_, AppState>, paths: Vec<String>) -> Res<Vec<ImportOutcome>> {
+    let mut out = Vec::new();
+    for p in expand(&paths) {
+        out.push(import::import_file(&state.lib, &p, "file"));
+        let _ = app.emit("library-changed", ());
+    }
+    state.worker.kick();
+    Ok(out)
+}
+
+#[tauri::command(async)]
+fn scan_cards(state: State<'_, AppState>) -> Res<Vec<CardInfo>> {
+    device::scan_cards(&state.lib).map_err(errs)
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportProgress {
+    source: String,
+    name: String,
+    done: u64,
+    total: u64,
+}
+
+fn import_card_inner(app: &AppHandle, lib: &Library, worker: &WorkerHandle, root: &Path) -> Res<Vec<ImportOutcome>> {
+    let out = device::import_card(lib, root, |i, n, r| {
+        let name = match r {
+            ImportOutcome::Imported { name, .. } | ImportOutcome::Duplicate { name } | ImportOutcome::Failed { name, .. } => name,
+        };
+        let _ = app.emit(
+            "import-progress",
+            ImportProgress { source: root.to_string_lossy().into(), name: name.clone(), done: i as u64, total: n as u64 },
+        );
+        let _ = app.emit("library-changed", ());
+        worker.kick();
+    })
+    .map_err(errs)?;
+    worker.kick();
+    Ok(out)
+}
+
+#[tauri::command(async)]
+fn import_card(app: AppHandle, state: State<'_, AppState>, root: String) -> Res<Vec<ImportOutcome>> {
+    import_card_inner(&app, &state.lib, &state.worker, Path::new(&root))
+}
+
+#[tauri::command(async)]
+fn wifi_list() -> Res<Vec<RemoteFile>> {
+    device::wifi_list(device::WIFI_BASE).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn wifi_import(app: AppHandle, state: State<'_, AppState>) -> Res<Vec<ImportOutcome>> {
+    let worker = state.worker.clone();
+    let out = device::wifi_import(&state.lib, device::WIFI_BASE, |name, done, total| {
+        let _ = app.emit("import-progress", ImportProgress { source: "wifi".into(), name: name.into(), done, total });
+    })
+    .map_err(errs)?;
+    let _ = app.emit("library-changed", ());
+    worker.kick();
+    Ok(out)
+}
+
+// ---------------------------------------------------------------- models and LLM
+
+#[tauri::command(async)]
+fn list_models(state: State<'_, AppState>) -> Vec<ModelStatus> {
+    models::list(&state.lib)
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadEvent {
+    id: String,
+    got: u64,
+    total: u64,
+    done: bool,
+    error: Option<String>,
+}
+
+#[tauri::command(async)]
+fn download_model(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<()> {
+    let lib = state.lib.clone();
+    let worker = state.worker.clone();
+    std::thread::spawn(move || {
+        let app2 = app.clone();
+        let id2 = id.clone();
+        let r = models::download(&lib, &id, move |got, total| {
+            let _ = app2.emit("model-download", DownloadEvent { id: id2.clone(), got, total, done: false, error: None });
+        });
+        let ev = match r {
+            Ok(_) => DownloadEvent { id, got: 0, total: 0, done: true, error: None },
+            Err(e) => DownloadEvent { id, got: 0, total: 0, done: true, error: Some(format!("{e:#}")) },
+        };
+        let _ = app.emit("model-download", ev);
+        worker.kick();
+    });
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn check_llm(state: State<'_, AppState>) -> Res<ProviderCheck> {
+    let conn = state.lib.connect().map_err(errs)?;
+    let p = Provider::from_settings(&conn, state.lib.root().join("llm-work")).map_err(errs)?;
+    Ok(llm::check(&p))
+}
+
+#[tauri::command(async)]
+fn find_claude_code(state: State<'_, AppState>) -> Res<Option<String>> {
+    let conn = state.lib.connect().map_err(errs)?;
+    let configured = db::get_setting(&conn, "claudeCode.path").map_err(errs)?;
+    Ok(llm::find_claude(configured.as_deref()).map(|p| p.to_string_lossy().into_owned()))
+}
+
+// ---------------------------------------------------------------- card watcher
+
+/// Watches for the recorder's card. Emits "card-detected" once per insertion
+/// and imports automatically unless turned off in Settings.
+fn spawn_card_watcher(app: AppHandle, lib: Library, worker: WorkerHandle) {
+    std::thread::Builder::new()
+        .name("card-watcher".into())
+        .spawn(move || {
+            let mut present: HashSet<String> = HashSet::new();
+            loop {
+                if let Ok(cards) = device::scan_cards(&lib) {
+                    let now: HashSet<String> = cards.iter().map(|c| c.root.clone()).collect();
+                    for card in cards.iter().filter(|c| !present.contains(&c.root)) {
+                        let _ = app.emit("card-detected", card.clone());
+                        let auto = lib
+                            .connect()
+                            .ok()
+                            .and_then(|c| db::get_setting(&c, "import.autoCard").ok().flatten())
+                            .map(|v| v != "false")
+                            .unwrap_or(true);
+                        if auto && card.new_files > 0 {
+                            let _ = import_card_inner(&app, &lib, &worker, Path::new(&card.root));
+                        }
+                    }
+                    present = now;
+                }
+                std::thread::sleep(Duration::from_secs(3));
+            }
+        })
+        .expect("spawning card watcher");
+}
+
+/// Stop Windows from showing "There is no disk in the drive" dialogs while
+/// we probe empty card-reader slots.
+#[cfg(windows)]
+fn quiet_drive_errors() {
+    extern "system" {
+        fn SetErrorMode(mode: u32) -> u32;
+    }
+    const SEM_FAILCRITICALERRORS: u32 = 0x0001;
+    unsafe {
+        SetErrorMode(SEM_FAILCRITICALERRORS);
+    }
+}
+#[cfg(not(windows))]
+fn quiet_drive_errors() {}
+
+// ---------------------------------------------------------------- run
+
+pub fn run() {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    quiet_drive_errors();
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let root = app.path().app_data_dir()?.join("Library");
+            let lib = Library::open(&root)?;
+            // Let the webview play audio from the library.
+            let _ = app.asset_protocol_scope().allow_directory(lib.root(), true);
+            let handle = app.handle().clone();
+            let notify = Arc::new(move |ev: JobEvent| {
+                let _ = handle.emit("job", ev);
+            });
+            let worker = Worker::spawn(lib.clone(), notify)?;
+            spawn_card_watcher(app.handle().clone(), lib.clone(), worker.clone());
+            app.manage(AppState { lib, worker });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            app_info,
+            get_settings,
+            set_setting,
+            list_recipes,
+            open_page,
+            list_pages,
+            create_page,
+            update_page_title,
+            update_page_icon,
+            update_page_content,
+            reset_page_notes,
+            delete_page,
+            list_recordings,
+            delete_recording,
+            regenerate,
+            retry,
+            retranscribe,
+            set_recorded_at,
+            update_segment,
+            list_tasks,
+            add_task,
+            update_task,
+            delete_task,
+            delete_question,
+            import_paths,
+            scan_cards,
+            import_card,
+            wifi_list,
+            wifi_import,
+            list_models,
+            download_model,
+            check_llm,
+            find_claude_code,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running PocketRecorder Desktop");
+}

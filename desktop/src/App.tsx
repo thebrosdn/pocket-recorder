@@ -1,0 +1,203 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { MantineProvider } from "@mantine/core";
+import { api, AppInfo, CardInfo, errorText, ImportOutcome, JobEvent, ModelStatus, PageSummary, Recording, Settings } from "./api";
+import Sidebar from "./components/Sidebar";
+import Toasts, { Toast } from "./components/Toasts";
+import Inbox from "./views/Inbox";
+import PageView from "./views/PageView";
+import TasksView from "./views/TasksView";
+import SettingsView from "./views/SettingsView";
+
+export type Route = { view: "inbox" } | { view: "tasks" } | { view: "settings" } | { view: "page"; pageId: string };
+
+interface AppCtx {
+  route: Route;
+  go: (r: Route) => void;
+  recordings: Recording[];
+  pages: PageSummary[];
+  settings: Settings;
+  info: AppInfo | null;
+  models: ModelStatus[];
+  cards: CardInfo[];
+  refresh: () => Promise<void>;
+  refreshSettings: () => Promise<void>;
+  refreshModels: () => Promise<void>;
+  setSetting: (key: string, value: string) => Promise<void>;
+  toast: (text: string, kind?: Toast["kind"]) => void;
+  importFiles: (paths: string[]) => Promise<void>;
+  reportImport: (out: ImportOutcome[]) => void;
+  /** Bumped whenever a job event arrives, so open pages can reload. */
+  jobTick: number;
+  lastJob: JobEvent | null;
+}
+
+const Ctx = createContext<AppCtx | null>(null);
+export const useApp = () => useContext(Ctx)!;
+
+export default function App() {
+  const [route, setRoute] = useState<Route>({ view: "inbox" });
+  const [recordings, setRecordings] = useState<Recording[]>([]);
+  const [pages, setPages] = useState<PageSummary[]>([]);
+  const [settings, setSettings] = useState<Settings>({});
+  const [info, setInfo] = useState<AppInfo | null>(null);
+  const [models, setModels] = useState<ModelStatus[]>([]);
+  const [cards, setCards] = useState<CardInfo[]>([]);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [jobTick, setJobTick] = useState(0);
+  const [lastJob, setLastJob] = useState<JobEvent | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const toastId = useRef(0);
+
+  const toast = useCallback((text: string, kind: Toast["kind"] = "info") => {
+    const id = ++toastId.current;
+    setToasts((t) => [...t, { id, text, kind }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === "error" ? 9000 : 4500);
+  }, []);
+
+  const refresh = useCallback(async () => {
+    try {
+      const [r, p, i] = await Promise.all([api.listRecordings(), api.listPages(), api.appInfo()]);
+      setRecordings(r);
+      setPages(p);
+      setInfo(i);
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+  }, [toast]);
+
+  const refreshSettings = useCallback(async () => setSettings(await api.getSettings()), []);
+  const refreshModels = useCallback(async () => setModels(await api.listModels()), []);
+
+  const setSetting = useCallback(
+    async (key: string, value: string) => {
+      await api.setSetting(key, value);
+      setSettings((s) => ({ ...s, [key]: value }));
+    },
+    [],
+  );
+
+  const reportImport = useCallback(
+    (out: ImportOutcome[]) => {
+      const added = out.filter((o) => o.result === "imported").length;
+      const dupes = out.filter((o) => o.result === "duplicate").length;
+      const failed = out.filter((o): o is Extract<ImportOutcome, { result: "failed" }> => o.result === "failed");
+      if (added) toast(`Imported ${added} recording${added > 1 ? "s" : ""}. Transcribing now.`, "success");
+      if (dupes && !added && !failed.length) toast("Already in your library.", "info");
+      for (const f of failed) toast(`${f.name}: ${f.error}`, "error");
+    },
+    [toast],
+  );
+
+  const importFiles = useCallback(
+    async (paths: string[]) => {
+      if (!paths.length) return;
+      try {
+        reportImport(await api.importPaths(paths));
+      } catch (e) {
+        toast(errorText(e), "error");
+      }
+      refresh();
+    },
+    [refresh, reportImport, toast],
+  );
+
+  useEffect(() => {
+    refresh();
+    refreshSettings();
+    refreshModels();
+    api.scanCards().then(setCards).catch(() => {});
+  }, [refresh, refreshSettings, refreshModels]);
+
+  // Backend events.
+  useEffect(() => {
+    const subs = [
+      listen<JobEvent>("job", (e) => {
+        const ev = e.payload;
+        setLastJob(ev);
+        setRecordings((rs) =>
+          rs.map((r) => (r.id === ev.recordingId ? { ...r, status: ev.status, progress: ev.progress, error: ev.error } : r)),
+        );
+        if (ev.status === "ready" || ev.status === "error" || ev.status === "queued") {
+          setJobTick((t) => t + 1);
+          refresh();
+        }
+      }),
+      listen("library-changed", () => refresh()),
+      listen<CardInfo>("card-detected", (e) => {
+        const c = e.payload;
+        api.scanCards().then(setCards).catch(() => {});
+        toast(
+          c.newFiles > 0
+            ? `Recorder card found at ${c.root} with ${c.newFiles} new recording${c.newFiles > 1 ? "s" : ""}.`
+            : `Recorder card found at ${c.root}. Nothing new on it.`,
+          "info",
+        );
+      }),
+    ];
+    return () => {
+      subs.forEach((p) => p.then((un) => un()));
+    };
+  }, [refresh, toast]);
+
+  // Drop audio files anywhere on the window.
+  useEffect(() => {
+    const un = getCurrentWebview().onDragDropEvent((e) => {
+      if (e.payload.type === "over" || e.payload.type === "enter") setDragging(true);
+      else if (e.payload.type === "leave") setDragging(false);
+      else if (e.payload.type === "drop") {
+        setDragging(false);
+        importFiles(e.payload.paths);
+      }
+    });
+    return () => {
+      un.then((f) => f());
+    };
+  }, [importFiles]);
+
+  const value = useMemo<AppCtx>(
+    () => ({
+      route,
+      go: setRoute,
+      recordings,
+      pages,
+      settings,
+      info,
+      models,
+      cards,
+      refresh,
+      refreshSettings,
+      refreshModels,
+      setSetting,
+      toast,
+      importFiles,
+      reportImport,
+      jobTick,
+      lastJob,
+    }),
+    [route, recordings, pages, settings, info, models, cards, refresh, refreshSettings, refreshModels, setSetting, toast, importFiles, reportImport, jobTick, lastJob],
+  );
+
+  return (
+    <MantineProvider>
+      <Ctx.Provider value={value}>
+        <div className="flex h-full text-[14px]">
+          <Sidebar />
+          <main className="flex-1 overflow-y-auto">
+            {route.view === "inbox" && <Inbox />}
+            {route.view === "tasks" && <TasksView />}
+            {route.view === "settings" && <SettingsView />}
+            {route.view === "page" && <PageView key={route.pageId} pageId={route.pageId} />}
+          </main>
+        </div>
+        {dragging && (
+          <div className="pointer-events-none fixed inset-3 z-50 flex items-center justify-center rounded-2xl border-2 border-dashed border-sky-400 bg-sky-50/80 text-lg font-medium text-sky-700">
+            Drop audio to import it
+          </div>
+        )}
+        <Toasts toasts={toasts} />
+      </Ctx.Provider>
+    </MantineProvider>
+  );
+}

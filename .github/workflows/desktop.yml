@@ -57,6 +57,11 @@ jobs:
           cache: npm
           cache-dependency-path: desktop/package-lock.json
 
+      # whisper.cpp builds its Vulkan shader generator as a nested CMake
+      # project, which only finds the MSVC compiler from a developer shell.
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: matrix.flavor == 'gpu'
+
       - name: Install Vulkan SDK
         if: matrix.flavor == 'gpu'
         shell: pwsh

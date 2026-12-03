@@ -58,9 +58,16 @@ jobs:
           cache-dependency-path: desktop/package-lock.json
 
       # whisper.cpp builds its Vulkan shader generator as a nested CMake
-      # project, which only finds the MSVC compiler from a developer shell.
+      # project. Under the Visual Studio generator that project finds no
+      # compiler, so build with Ninja from an MSVC developer shell instead.
       - uses: ilammy/msvc-dev-cmd@v1
         if: matrix.flavor == 'gpu'
+      - name: Use Ninja for CMake
+        if: matrix.flavor == 'gpu'
+        shell: pwsh
+        run: |
+          pip install ninja
+          "CMAKE_GENERATOR=Ninja" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Install Vulkan SDK
         if: matrix.flavor == 'gpu'

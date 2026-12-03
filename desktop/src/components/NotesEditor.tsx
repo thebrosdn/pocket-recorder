@@ -60,7 +60,7 @@ export default function NotesEditor({
   }
 
   return (
-    <div className="notes-editor -mx-[54px]" onClickCapture={onClickCapture}>
+    <div className="notes-editor" onClickCapture={onClickCapture}>
       <BlockNoteView editor={editor} theme="light" onChange={onChange} />
     </div>
   );

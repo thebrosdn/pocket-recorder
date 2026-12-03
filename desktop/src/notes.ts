@@ -45,17 +45,17 @@ export function notesToMarkdown(json: string | null): string | null {
   const out: string[] = [];
   if (n.summary) out.push(`> ${esc(n.summary)}`, "");
   for (const s of n.sections ?? []) {
-    out.push(`## ${esc(s.heading)}`, "");
+    out.push(`### ${esc(s.heading)}`, "");
     for (const p of s.points ?? []) out.push(`- ${esc(p.text)}${stamp(p.at)}`);
     out.push("");
   }
   if (n.decisions?.length) {
-    out.push("## Decisions", "");
+    out.push("### Decisions", "");
     for (const d of n.decisions) out.push(`- ${esc(d.text)}${stamp(d.at)}`);
     out.push("");
   }
   if (n.key_terms?.length) {
-    out.push("## Key terms", "");
+    out.push("### Key terms", "");
     for (const k of n.key_terms) out.push(`- **${esc(k.term)}**: ${esc(k.definition)}`);
     out.push("");
   }

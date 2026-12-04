@@ -2,6 +2,7 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{bail, Result};
@@ -129,9 +130,13 @@ pub fn url(file: &str) -> String {
     format!("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{file}")
 }
 
+/// The error text of a download stopped with `cancel`.
+pub const CANCELLED: &str = "Cancelled";
+
 /// Downloads a model, reporting (bytes so far, total). Writes to a .part file
-/// first so a cancelled download never looks installed.
-pub fn download(lib: &Library, id: &str, mut progress: impl FnMut(u64, u64)) -> Result<PathBuf> {
+/// first so a cancelled download never looks installed. Setting `cancel`
+/// stops it and removes the partial file.
+pub fn download(lib: &Library, id: &str, cancel: &AtomicBool, mut progress: impl FnMut(u64, u64)) -> Result<PathBuf> {
     let Some(m) = spec(id) else { bail!("unknown model {id}") };
     let dest = lib.models_dir().join(m.file);
     std::fs::create_dir_all(lib.models_dir())?;
@@ -159,6 +164,12 @@ pub fn download(lib: &Library, id: &str, mut progress: impl FnMut(u64, u64)) -> 
     let mut got = 0u64;
     let mut last = 0u64;
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            drop(file);
+            let _ = std::fs::remove_file(&part);
+            let _ = std::fs::remove_file(size_path(&dest));
+            bail!(CANCELLED);
+        }
         let n = resp.read(&mut buf)?;
         if n == 0 {
             break;
@@ -180,6 +191,20 @@ pub fn download(lib: &Library, id: &str, mut progress: impl FnMut(u64, u64)) -> 
     let _ = std::fs::remove_file(size_path(&dest));
     progress(got, got);
     Ok(dest)
+}
+
+/// Removes a downloaded model and any partial download of it.
+pub fn delete(lib: &Library, id: &str) -> Result<()> {
+    let Some(m) = spec(id) else { bail!("unknown model {id}") };
+    let dest = lib.models_dir().join(m.file);
+    for p in [part_path(&dest), size_path(&dest)] {
+        let _ = std::fs::remove_file(p);
+    }
+    match std::fs::remove_file(&dest) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(anyhow::anyhow!("could not remove {} ({e}); close anything using it and try again", m.file)),
+    }
 }
 
 /// Uses a model file the user already has (for example downloaded in a browser).
@@ -215,6 +240,19 @@ mod tests {
         std::fs::write(size_path(&dest), data.len().to_string()).unwrap();
         assert!(list(&lib)[0].installed);
         assert!(!part_path(&dest).exists());
+    }
+
+    #[test]
+    fn delete_removes_model_and_partials() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::open(dir.path()).unwrap();
+        let dest = lib.models_dir().join(MODELS[3].file);
+        std::fs::write(&dest, vec![1u8; 2 * 1024 * 1024]).unwrap();
+        std::fs::write(part_path(&dest), b"x").unwrap();
+        assert!(list(&lib)[3].installed);
+        delete(&lib, MODELS[3].id).unwrap();
+        assert!(!dest.exists() && !part_path(&dest).exists());
+        delete(&lib, MODELS[3].id).unwrap();
     }
 
     #[test]

@@ -9,6 +9,7 @@ pub mod import;
 pub mod jobs;
 pub mod llm;
 pub mod models;
+pub mod ollama;
 pub mod recipes;
 pub mod transcribe;
 

@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
+import { ask, open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { listen } from "@tauri-apps/api/event";
-import { CheckCircle2, Download, FolderOpen, RefreshCw, XCircle } from "lucide-react";
-import { api, errorText, ProviderCheck, UpdateProgress } from "../api";
+import { CheckCircle2, Download, FolderOpen, RefreshCw, Trash2, X, XCircle } from "lucide-react";
+import { api, errorText, OllamaSetupEvent, OllamaStatus, ProviderCheck, UpdateProgress } from "../api";
 import { useApp } from "../App";
 
 const LANGUAGES: [string, string][] = [
@@ -52,6 +52,30 @@ export default function SettingsView() {
     refreshModels();
   }
 
+  async function removeModel(id: string, label: string) {
+    if (!(await ask(`Remove the ${label} speech model from this PC? You can download it again later.`, { title: "Remove model", kind: "warning" })))
+      return;
+    try {
+      await api.deleteModel(id);
+      toast(`${label} removed.`, "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+    refreshModels();
+  }
+
+  async function removeAll() {
+    if (!(await ask("Remove every downloaded speech model? Recordings can't be transcribed until you download one again.", { title: "Remove all models", kind: "warning" })))
+      return;
+    try {
+      await api.deleteAllModels();
+      toast("All speech models removed.", "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+    refreshModels();
+  }
+
   async function runCheck() {
     setChecking(true);
     setCheck(null);
@@ -89,11 +113,34 @@ export default function SettingsView() {
                   </div>
                 </div>
                 {m.installed ? (
-                  <span className="text-xs text-emerald-700">Installed</span>
+                  <>
+                    <span className="text-xs text-emerald-700">Installed</span>
+                    <button
+                      title="Remove from this PC"
+                      className="icon-btn text-stone-400 hover:text-red-600"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        removeModel(m.id, m.label);
+                      }}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </>
                 ) : dl && !dl.error ? (
-                  <span className="w-32 text-right text-xs tabular-nums text-stone-500">
-                    {Math.min(100, Math.round((dl.got / Math.max(dl.total, 1)) * 100))}% of {Math.round(dl.total / 1e6)} MB
-                  </span>
+                  <>
+                    <span className="w-32 text-right text-xs tabular-nums text-stone-500">
+                      {Math.min(100, Math.round((dl.got / Math.max(dl.total, 1)) * 100))}% of {Math.round(dl.total / 1e6)} MB
+                    </span>
+                    <button
+                      className="btn"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        api.cancelModelDownload(m.id);
+                      }}
+                    >
+                      <X size={14} /> Cancel
+                    </button>
+                  </>
                 ) : (
                   <button
                     className="btn"
@@ -126,6 +173,11 @@ export default function SettingsView() {
             );
           })}
         </div>
+        {models.some((m) => m.installed) && (
+          <button className="mt-2 text-xs text-stone-500 underline hover:text-red-600" onClick={removeAll}>
+            Remove all downloaded speech models
+          </button>
+        )}
         <Field label="Spoken language">
           <select value={s("whisper.language", "auto")} onChange={save("whisper.language")} className="input">
             {LANGUAGES.map(([v, l]) => (
@@ -220,10 +272,11 @@ export default function SettingsView() {
 
         {provider === "ollama" && (
           <>
+            <OllamaSetup modelSetting={s("ollama.model", "qwen3:14b")} />
             <Field label="Ollama address">
               <input defaultValue={s("ollama.url", "http://localhost:11434")} onBlur={save("ollama.url")} className="input" />
             </Field>
-            <Field label="Model" hint="Pull it first, for example: ollama pull qwen3:14b">
+            <Field label="Model" hint="Set up Ollama above downloads it. qwen3:14b fits a 12 GB graphics card.">
               <input defaultValue={s("ollama.model", "qwen3:14b")} onBlur={save("ollama.model")} className="input" />
             </Field>
           </>
@@ -390,5 +443,82 @@ function Updates() {
       )}
       {error && <p className="mt-2 text-sm text-red-700">{error}</p>}
     </Group>
+  );
+}
+
+function OllamaSetup({ modelSetting }: { modelSetting: string }) {
+  const { toast } = useApp();
+  const [status, setStatus] = useState<OllamaStatus | null>(null);
+  const [ev, setEv] = useState<OllamaSetupEvent | null>(null);
+  const busy = ev != null && !ev.done;
+
+  const refresh = () => api.ollamaStatus().then(setStatus).catch(() => setStatus(null));
+
+  useEffect(() => {
+    refresh();
+  }, [modelSetting]);
+
+  useEffect(() => {
+    const un = listen<OllamaSetupEvent>("ollama-setup", (e) => {
+      const d = e.payload;
+      setEv(d);
+      if (d.done) {
+        if (!d.error) toast("Ollama is set up and ready.", "success");
+        else if (d.error !== "Cancelled") toast(d.error, "error");
+        refresh();
+      }
+    });
+    return () => {
+      un.then((f) => f());
+    };
+  }, [toast]);
+
+  async function start() {
+    setEv({ done: false, error: null, detail: "Checking Ollama" });
+    try {
+      await api.setupOllama();
+    } catch (e) {
+      setEv({ done: true, error: errorText(e) });
+    }
+  }
+
+  const ready = status?.running && status.modelReady;
+  const pct = ev?.total ? Math.min(100, Math.round(((ev.got ?? 0) / ev.total) * 100)) : null;
+
+  return (
+    <div className="mt-4 rounded-lg bg-stone-50 px-3 py-3 text-sm">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="flex-1 text-stone-700">
+          {!status
+            ? "Checking Ollama..."
+            : ready
+              ? `Ollama is running and ${status.model} is downloaded.`
+              : !status.installed
+                ? `Ollama isn't installed. One click installs it and downloads ${status.model} (about 9 GB for qwen3:14b).`
+                : !status.running
+                  ? "Ollama is installed but not running."
+                  : `Ollama is running, but ${status.model} isn't downloaded yet.`}
+        </span>
+        {busy ? (
+          <button className="btn" onClick={() => api.cancelOllamaSetup()}>
+            <X size={14} /> Cancel
+          </button>
+        ) : (
+          status &&
+          !ready && (
+            <button className="btn btn-primary" onClick={start}>
+              <Download size={14} /> {status.installed ? "Finish setting up" : "Set up Ollama"}
+            </button>
+          )
+        )}
+      </div>
+      {busy && (
+        <div className="mt-2 text-xs tabular-nums text-stone-500">
+          {ev?.detail ?? "Working"}
+          {pct != null && ` · ${pct}% of ${((ev?.total ?? 0) / 1e9).toFixed(1)} GB`}
+        </div>
+      )}
+      {ev?.done && ev.error && ev.error !== "Cancelled" && <div className="mt-2 text-xs text-red-700">{ev.error}</div>}
+    </div>
   );
 }

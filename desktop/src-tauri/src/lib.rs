@@ -11,6 +11,7 @@ use pocketrec_core::import::{self, ImportOutcome};
 use pocketrec_core::jobs::{JobEvent, Worker, WorkerHandle};
 use pocketrec_core::llm::{self, Provider, ProviderCheck};
 use pocketrec_core::models::{self, ModelStatus};
+use pocketrec_core::ollama;
 use pocketrec_core::recipes::{self, Recipe};
 use pocketrec_core::{transcribe, Library};
 use serde::Serialize;
@@ -19,6 +20,21 @@ use tauri::{AppHandle, Emitter, Manager, State};
 struct AppState {
     lib: Library,
     worker: WorkerHandle,
+    /// Cancel flags for downloads in progress: model ids, and "ollama".
+    cancels: std::sync::Mutex<std::collections::HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
+}
+
+impl AppState {
+    fn cancel_flag(&self, key: &str) -> Arc<std::sync::atomic::AtomicBool> {
+        let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.cancels.lock().unwrap().insert(key.to_string(), flag.clone());
+        flag
+    }
+    fn cancel(&self, key: &str) {
+        if let Some(f) = self.cancels.lock().unwrap().get(key) {
+            f.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
 }
 
 type Res<T> = Result<T, String>;
@@ -462,10 +478,11 @@ struct DownloadEvent {
 fn download_model(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<()> {
     let lib = state.lib.clone();
     let worker = state.worker.clone();
+    let cancel = state.cancel_flag(&id);
     std::thread::spawn(move || {
         let app2 = app.clone();
         let id2 = id.clone();
-        let r = models::download(&lib, &id, move |got, total| {
+        let r = models::download(&lib, &id, &cancel, move |got, total| {
             let _ = app2.emit("model-download", DownloadEvent { id: id2.clone(), got, total, done: false, error: None });
         });
         let ev = match r {
@@ -476,6 +493,73 @@ fn download_model(app: AppHandle, state: State<'_, AppState>, id: String) -> Res
         worker.kick();
     });
     Ok(())
+}
+
+#[tauri::command(async)]
+fn cancel_model_download(state: State<'_, AppState>, id: String) {
+    state.cancel(&id);
+}
+
+#[tauri::command(async)]
+fn delete_model(state: State<'_, AppState>, id: String) -> Res<()> {
+    models::delete(&state.lib, &id).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn delete_all_models(state: State<'_, AppState>) -> Res<()> {
+    for m in models::MODELS {
+        models::delete(&state.lib, m.id).map_err(errs)?;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- ollama
+
+fn ollama_settings(lib: &Library) -> Result<(String, String), String> {
+    let conn = lib.connect().map_err(errs)?;
+    let get = |k: &str, d: &str| -> Result<String, String> {
+        Ok(db::get_setting(&conn, k).map_err(errs)?.filter(|v| !v.trim().is_empty()).unwrap_or_else(|| d.to_string()))
+    };
+    Ok((get("ollama.url", "http://localhost:11434")?, get("ollama.model", "qwen3:14b")?))
+}
+
+#[tauri::command(async)]
+fn ollama_status(state: State<'_, AppState>) -> Res<ollama::OllamaStatus> {
+    let (url, model) = ollama_settings(&state.lib)?;
+    Ok(ollama::status(&url, &model))
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OllamaSetupEvent {
+    #[serde(flatten)]
+    progress: Option<ollama::SetupProgress>,
+    done: bool,
+    error: Option<String>,
+}
+
+/// Installs and starts Ollama and fetches the notes model, in the background.
+/// Progress arrives as "ollama-setup" events.
+#[tauri::command(async)]
+fn setup_ollama(app: AppHandle, state: State<'_, AppState>) -> Res<()> {
+    let (url, model) = ollama_settings(&state.lib)?;
+    let cancel = state.cancel_flag("ollama");
+    std::thread::spawn(move || {
+        let app2 = app.clone();
+        let r = ollama::setup(&url, &model, &cancel, move |p| {
+            let _ = app2.emit("ollama-setup", OllamaSetupEvent { progress: Some(p), done: false, error: None });
+        });
+        if let Err(e) = &r {
+            log::warn!("ollama setup: {e:#}");
+        }
+        let _ = app.emit("ollama-setup", OllamaSetupEvent { progress: None, done: true, error: r.err().map(|e| format!("{e:#}")) });
+    });
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn cancel_ollama_setup(state: State<'_, AppState>) {
+    state.cancel("ollama");
 }
 
 /// Installs a model file the user downloaded themselves (e.g. in a browser).
@@ -595,7 +679,7 @@ pub fn run() {
             });
             let worker = Worker::spawn(lib.clone(), notify)?;
             spawn_card_watcher(app.handle().clone(), lib.clone(), worker.clone());
-            app.manage(AppState { lib, worker });
+            app.manage(AppState { lib, worker, cancels: Default::default() });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -638,6 +722,12 @@ pub fn run() {
             list_models,
             download_model,
             install_model_file,
+            cancel_model_download,
+            delete_model,
+            delete_all_models,
+            ollama_status,
+            setup_ollama,
+            cancel_ollama_setup,
             check_llm,
             find_claude_code,
             log_frontend_error,

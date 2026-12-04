@@ -50,6 +50,22 @@ export interface PageSummary {
   suggestedCategoryId: string | null;
 }
 
+export interface OllamaStatus {
+  installed: boolean;
+  running: boolean;
+  model: string;
+  modelReady: boolean;
+}
+
+export interface OllamaSetupEvent {
+  stage?: "download" | "install" | "start" | "pull" | "done";
+  detail?: string;
+  got?: number;
+  total?: number;
+  done: boolean;
+  error: string | null;
+}
+
 export interface UpdateInfo {
   version: string;
   notes: string | null;
@@ -223,6 +239,12 @@ export const api = {
   listModels: () => invoke<ModelStatus[]>("list_models"),
   downloadModel: (id: string) => invoke<void>("download_model", { id }),
   installModelFile: (id: string, path: string) => invoke<void>("install_model_file", { id, path }),
+  cancelModelDownload: (id: string) => invoke<void>("cancel_model_download", { id }),
+  deleteModel: (id: string) => invoke<void>("delete_model", { id }),
+  deleteAllModels: () => invoke<void>("delete_all_models"),
+  ollamaStatus: () => invoke<OllamaStatus>("ollama_status"),
+  setupOllama: () => invoke<void>("setup_ollama"),
+  cancelOllamaSetup: () => invoke<void>("cancel_ollama_setup"),
   checkUpdate: () => invoke<UpdateInfo | null>("check_update"),
   installUpdate: () => invoke<void>("install_update"),
   logError: (message: string) => invoke<void>("log_frontend_error", { message }),

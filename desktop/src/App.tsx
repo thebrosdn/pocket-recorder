@@ -170,7 +170,14 @@ export default function App() {
       // never loses the result.
       listen<DownloadEvent>("model-download", (e) => {
         const d = e.payload;
-        if (d.done && !d.error) {
+        if (d.error === "Cancelled") {
+          setDownloads((x) => {
+            const n = { ...x };
+            delete n[d.id];
+            return n;
+          });
+          refreshModels();
+        } else if (d.done && !d.error) {
           setDownloads((x) => {
             const n = { ...x };
             delete n[d.id];

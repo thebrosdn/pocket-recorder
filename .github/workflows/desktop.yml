@@ -47,6 +47,14 @@ jobs:
       # whisper.cpp's nested Vulkan shader build nests deep enough to pass
       # Windows' 260-character path limit (MSVC error C1041) under desktop/target.
       CARGO_TARGET_DIR: C:\t
+      # whisper.cpp builds for the build machine's CPU by default, and the
+      # runners have AVX-512, so installers crashed with an illegal
+      # instruction on Ryzen and older Intel CPUs. Target AVX2 instead.
+      GGML_NATIVE: "OFF"
+      GGML_AVX: "ON"
+      GGML_AVX2: "ON"
+      GGML_FMA: "ON"
+      GGML_F16C: "ON"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -60,10 +68,10 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: C:\t
-          key: target-${{ matrix.flavor }}-${{ hashFiles('desktop/Cargo.lock') }}-${{ github.sha }}
+          key: target-avx2-${{ matrix.flavor }}-${{ hashFiles('desktop/Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            target-${{ matrix.flavor }}-${{ hashFiles('desktop/Cargo.lock') }}-
-            target-${{ matrix.flavor }}-
+            target-avx2-${{ matrix.flavor }}-${{ hashFiles('desktop/Cargo.lock') }}-
+            target-avx2-${{ matrix.flavor }}-
       - uses: actions/setup-node@v4
         with:
           node-version: 22

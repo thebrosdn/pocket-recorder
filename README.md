@@ -14,6 +14,7 @@ firmware/    PlatformIO project (Arduino core 3.x)
   src/hwtest/          bring-up sketches for the first three steps
 webapp/      phone app (Vite + TypeScript, installable to the Home Screen)
 companion/   notes.py: WAV -> transcript -> notes on a computer
+desktop/     Windows notes app (Tauri): recordings -> notes, todos, practice questions
 docs/        project brief
 ```
 
@@ -100,6 +101,12 @@ websites you haven't visited in a while, but Home Screen apps keep it.
   summary, key points and action items.
 - Keep the app open while it works. It keeps the screen awake so iOS doesn't pause it.
 - Notes can be copied as Markdown or shared. Tap a transcript timestamp to play from there.
+
+## Desktop app
+
+`desktop/` is the PC app: import from the card or the recorder's Wi-Fi, local Whisper
+transcription, and notes, todos, practice questions and flashcards in a Notion-style
+workspace. See [desktop/README.md](desktop/README.md).
 
 ## Companion script
 

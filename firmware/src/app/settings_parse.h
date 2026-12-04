@@ -1,0 +1,131 @@
+// SETTINGS.TXT parser. Plain C++ with no Arduino dependency, so it can be
+// unit tested on a computer (see firmware/test_native).
+//
+// Format: one `name = value` per line. Blank lines and lines starting with #
+// are ignored. Names are case-insensitive. Unknown names and bad values are
+// reported and skipped, leaving the default in place.
+#pragma once
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+struct Settings {
+  int micGainDb = 60;          // 40, 50 or 60
+  float digitalGain = 1.0f;    // 0.25 .. 16
+  int idleSleepMinutes = 5;    // 0 = never, max 240
+  bool usbDrive = true;
+  char wifiPassword[64] = "pocketrec";  // WPA2: 8..63 characters
+};
+
+namespace settings_parse {
+
+inline char* trim(char* s) {
+  while (*s && isspace((unsigned char)*s)) s++;
+  char* e = s + strlen(s);
+  while (e > s && isspace((unsigned char)e[-1])) *--e = 0;
+  return s;
+}
+
+inline bool parseBool(const char* v, bool& out) {
+  if (!strcasecmp(v, "yes") || !strcasecmp(v, "on") || !strcasecmp(v, "true") || !strcmp(v, "1")) {
+    out = true;
+    return true;
+  }
+  if (!strcasecmp(v, "no") || !strcasecmp(v, "off") || !strcasecmp(v, "false") || !strcmp(v, "0")) {
+    out = false;
+    return true;
+  }
+  return false;
+}
+
+inline bool parseInt(const char* v, long lo, long hi, int& out) {
+  char* end;
+  long n = strtol(v, &end, 10);
+  if (end == v || *trim(end) || n < lo || n > hi) return false;
+  out = int(n);
+  return true;
+}
+
+// Parses one line into `s`. Returns false and fills `err` when the line is
+// not blank/comment and could not be applied.
+inline bool parseLine(Settings& s, const char* line, char* err, size_t errLen) {
+  char buf[160];
+  snprintf(buf, sizeof buf, "%s", line);
+  char* t = trim(buf);
+  if (!*t || *t == '#') return true;
+
+  char* eq = strchr(t, '=');
+  if (!eq) {
+    snprintf(err, errLen, "no '=' in \"%s\"", t);
+    return false;
+  }
+  *eq = 0;
+  char* key = trim(t);
+  char* val = trim(eq + 1);
+
+  if (!strcasecmp(key, "mic_gain")) {
+    int g;
+    if (parseInt(val, 40, 60, g) && (g == 40 || g == 50 || g == 60)) {
+      s.micGainDb = g;
+      return true;
+    }
+    snprintf(err, errLen, "mic_gain must be 40, 50 or 60");
+    return false;
+  }
+  if (!strcasecmp(key, "digital_gain")) {
+    char* end;
+    float g = strtof(val, &end);
+    if (end != val && !*trim(end) && g >= 0.25f && g <= 16.0f) {
+      s.digitalGain = g;
+      return true;
+    }
+    snprintf(err, errLen, "digital_gain must be 0.25 to 16");
+    return false;
+  }
+  if (!strcasecmp(key, "idle_sleep_minutes")) {
+    if (parseInt(val, 0, 240, s.idleSleepMinutes)) return true;
+    snprintf(err, errLen, "idle_sleep_minutes must be 0 to 240");
+    return false;
+  }
+  if (!strcasecmp(key, "usb_drive")) {
+    if (parseBool(val, s.usbDrive)) return true;
+    snprintf(err, errLen, "usb_drive must be yes or no");
+    return false;
+  }
+  if (!strcasecmp(key, "wifi_password")) {
+    size_t n = strlen(val);
+    if (n >= 8 && n <= 63) {
+      memcpy(s.wifiPassword, val, n + 1);
+      return true;
+    }
+    snprintf(err, errLen, "wifi_password must be 8 to 63 characters");
+    return false;
+  }
+  snprintf(err, errLen, "unknown setting \"%s\"", key);
+  return false;
+}
+
+}  // namespace settings_parse
+
+// Written to the card when SETTINGS.TXT is missing.
+static const char SETTINGS_DEFAULT_TEXT[] =
+    "# PocketRecorder settings. Edit on your computer, then eject the card.\n"
+    "# Changes apply the next time the recorder wakes up.\n"
+    "\n"
+    "# Microphone maximum gain in dB: 60 for a room, 50 or 40 for loud close speech.\n"
+    "mic_gain = 60\n"
+    "\n"
+    "# Extra gain applied in software, 0.25 to 16. 1.0 = none.\n"
+    "digital_gain = 1.0\n"
+    "\n"
+    "# Minutes idle before deep sleep. 0 = never.\n"
+    "idle_sleep_minutes = 5\n"
+    "\n"
+    "# Show the card as a USB drive when plugged into a computer: yes or no.\n"
+    "usb_drive = yes\n"
+    "\n"
+    "# Password for the recorder's Wi-Fi (PWR tap), 8 to 63 characters.\n"
+    "wifi_password = pocketrec\n";

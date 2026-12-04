@@ -67,5 +67,8 @@ void StatusLed::update(uint32_t now) {
       write(t < 2 * blink && t % blink < LED_WIFI_ON_MS);
       break;
     }
+    case USB_DRIVE:
+      write(now % LED_USB_PERIOD_MS < LED_USB_ON_MS);
+      break;
   }
 }

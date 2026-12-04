@@ -3,12 +3,15 @@
 #include <Arduino.h>
 #include <esp_adc/adc_continuous.h>
 #include <esp_heap_caps.h>
+#include <SD.h>
+#include <freertos/queue.h>
 #include <freertos/stream_buffer.h>
 
 #include <atomic>
 #include <cmath>
 
 #include "config.h"
+#include "settings.h"
 #include "storage.h"
 
 namespace recorder {
@@ -27,10 +30,17 @@ SemaphoreHandle_t g_samplerIdle = nullptr, g_writerIdle = nullptr;
 uint8_t* g_writeBuf = nullptr;
 
 File g_file;
+char g_markPath[20];
+QueueHandle_t g_marks = nullptr;  // bookmark times in seconds (float)
+uint16_t g_markCount = 0;
+uint32_t g_maxDataBytes = 0;
+float g_digitalGain = DIGITAL_GAIN;
 bool g_recording = false;
 std::atomic<bool> g_run{false};           // sampler keeps sampling while true
 std::atomic<bool> g_samplerDone{false};   // sampler stopped, writer may drain and exit
 std::atomic<bool> g_writeError{false};
+std::atomic<bool> g_cardFull{false};
+std::atomic<uint32_t> g_sentSamples{0};  // samples queued for the file = its timeline
 std::atomic<uint32_t> g_dataBytes{0};
 std::atomic<uint32_t> g_dropped{0};
 std::atomic<uint32_t> g_produced{0};
@@ -62,7 +72,7 @@ struct Dsp {
     prevX = x;
     prevY = y;
 
-    y *= DIGITAL_GAIN;
+    y *= g_digitalGain;
     float mag = fabsf(y);
     if (mag > LIMITER_KNEE) {
       // Compress the excess so the output approaches but never hits 32767.
@@ -121,11 +131,27 @@ void samplerTask(void*) {
         continue;
       }
       xStreamBufferSend(g_stream, src, bytes, 0);
+      g_sentSamples += n;
     }
 
     adc_continuous_stop(g_adc);
     xSemaphoreGive(g_samplerIdle);
   }
+}
+
+// Appends queued bookmarks to the .MRK file, one time in seconds per line.
+// The file is opened per batch so a power loss never leaves it unsaved.
+void writeMarks() {
+  float t;
+  if (!uxQueueMessagesWaiting(g_marks)) return;
+  File m = SD.open(g_markPath, FILE_APPEND);
+  while (xQueueReceive(g_marks, &t, 0) == pdTRUE) {
+    if (m) {
+      m.printf("%.1f\n", t);
+      g_markCount++;
+    }
+  }
+  if (m) m.close();
 }
 
 void writerTask(void*) {
@@ -138,7 +164,11 @@ void writerTask(void*) {
       size_t avail = xStreamBufferBytesAvailable(g_stream);
       if (avail >= SD_WRITE_CHUNK || (draining && avail)) {
         size_t n = xStreamBufferReceive(g_stream, g_writeBuf, SD_WRITE_CHUNK, 0);
-        if (!g_writeError) {
+        if (!g_writeError && !g_cardFull) {
+          if (g_dataBytes + n > g_maxDataBytes) {
+            n = g_maxDataBytes - g_dataBytes;  // fill exactly to the limit
+            g_cardFull = true;
+          }
           size_t w = g_file.write(g_writeBuf, n);
           g_dataBytes += w;
           if (w != n) g_writeError = true;
@@ -148,8 +178,9 @@ void writerTask(void*) {
       } else {
         vTaskDelay(pdMS_TO_TICKS(20));
       }
+      writeMarks();
 
-      if (!draining && !g_writeError && millis() - lastHeader >= HEADER_UPDATE_MS) {
+      if (!draining && !g_writeError && !g_cardFull && millis() - lastHeader >= HEADER_UPDATE_MS) {
         if (!storage::writeWavHeader(g_file, g_dataBytes)) g_writeError = true;
         lastHeader = millis();
       }
@@ -163,17 +194,17 @@ void writerTask(void*) {
 void applyMicGain() {
   pinMode(MIC_AR, INPUT);  // A/R stays floating: 1:4000 attack/release
 #if MIC_GAIN_PIN_USABLE
-  switch (MIC_GAIN_MODE) {
-    case MIC_GAIN_60DB:
-      pinMode(MIC_GAIN, INPUT);
-      break;
-    case MIC_GAIN_50DB:
+  switch (settings::get().micGainDb) {
+    case 50:
       pinMode(MIC_GAIN, OUTPUT);
       digitalWrite(MIC_GAIN, LOW);
       break;
-    case MIC_GAIN_40DB:
+    case 40:
       pinMode(MIC_GAIN, OUTPUT);
       digitalWrite(MIC_GAIN, HIGH);
+      break;
+    default:  // 60 dB: floating
+      pinMode(MIC_GAIN, INPUT);
       break;
   }
 #endif
@@ -215,6 +246,7 @@ bool begin() {
     return false;
   }
 
+  g_marks = xQueueCreate(MARK_QUEUE_LEN, sizeof(float));
   g_samplerIdle = xSemaphoreCreateBinary();
   g_writerIdle = xSemaphoreCreateBinary();
   // Sampler on core 0 (radios are off, so it is free); writer next to loop().
@@ -223,13 +255,20 @@ bool begin() {
   return true;
 }
 
-bool start(File f) {
+bool start(File f, const char* path, uint32_t maxDataBytes) {
   if (g_recording || !g_adc) return false;
   g_file = f;
+  storage::markPathFor(path, g_markPath, sizeof g_markPath);
+  xQueueReset(g_marks);
+  g_markCount = 0;
+  g_maxDataBytes = maxDataBytes & ~1UL;  // whole 16-bit samples
+  g_digitalGain = settings::get().digitalGain;
   g_dataBytes = 0;
   g_dropped = 0;
   g_produced = 0;
+  g_sentSamples = 0;
   g_writeError = false;
+  g_cardFull = false;
   g_samplerDone = false;
   xStreamBufferReset(g_stream);
   g_startMs = millis();
@@ -252,17 +291,27 @@ Stats stop() {
 
   if (!g_writeError && !storage::writeWavHeader(g_file, g_dataBytes)) g_writeError = true;
   g_file.close();
+  writeMarks();  // anything queued after the writer's last pass
   g_recording = false;
 
   uint32_t ms = millis() - g_startMs;
   s.dataBytes = g_dataBytes;
   s.droppedSamples = g_dropped;
   s.measuredRateHz = ms ? g_produced * 1000.0f / ms : 0;
+  s.marks = g_markCount;
   s.writeError = g_writeError;
+  s.cardFull = g_cardFull;
   return s;
 }
 
+float mark() {
+  if (!g_recording) return -1;
+  float t = float(g_sentSamples) / SAMPLE_RATE_HZ;
+  if (xQueueSend(g_marks, &t, 0) != pdTRUE) return -1;
+  return t;
+}
+
 bool recording() { return g_recording; }
-bool failed() { return g_writeError; }
+bool failed() { return g_writeError || g_cardFull; }
 
 }  // namespace recorder

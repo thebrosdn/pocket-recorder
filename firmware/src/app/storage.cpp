@@ -97,7 +97,11 @@ bool removeRecording(const char* name) {
   if (!g_mounted || !parseIndex(name)) return false;
   char path[20];
   snprintf(path, sizeof path, "/%s", *name == '/' ? name + 1 : name);
-  return SD.remove(path);
+  if (!SD.remove(path)) return false;
+  char mrk[20];
+  markPathFor(path, mrk, sizeof mrk);
+  if (SD.exists(mrk)) SD.remove(mrk);  // its bookmarks go with it
+  return true;
 }
 
 File openRecording(const char* name) {
@@ -109,6 +113,18 @@ File openRecording(const char* name) {
 
 uint64_t totalBytes() { return g_mounted ? SD.totalBytes() : 0; }
 uint64_t usedBytes() { return g_mounted ? SD.usedBytes() : 0; }
+
+uint64_t freeBytes() {
+  if (!g_mounted) return 0;
+  uint64_t total = SD.totalBytes(), used = SD.usedBytes();
+  return used < total ? total - used : 0;
+}
+
+void markPathFor(const char* wavPath, char* out, size_t outLen) {
+  strlcpy(out, wavPath, outLen);
+  char* dot = strrchr(out, '.');
+  if (dot && size_t(dot - out) + 4 < outLen) strcpy(dot, ".MRK");
+}
 
 bool openNextRecording(File& f, char* name, size_t nameLen) {
   if (!g_mounted) return false;

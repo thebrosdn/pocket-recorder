@@ -5,6 +5,7 @@ import { api, errorText } from "../api";
 import { useApp } from "../App";
 import { dateTime, duration } from "../format";
 import StatusBadge from "../components/StatusBadge";
+import JobProgress from "../components/JobProgress";
 
 const AUDIO = ["wav", "mp3", "m4a", "aac", "mp4", "flac", "ogg", "oga", "opus", "webm"];
 
@@ -112,6 +113,7 @@ export default function Inbox() {
                 <div className="mt-0.5 truncate text-sm text-stone-500">
                   {r.summary ?? `${r.sourceName} · imported ${dateTime(r.importedAt)}`}
                 </div>
+                <JobProgress r={r} compact />
               </div>
               <div className="flex shrink-0 flex-col items-end gap-1">
                 <StatusBadge r={r} />

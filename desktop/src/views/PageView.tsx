@@ -9,6 +9,7 @@ import { notesToBlocks } from "../notes";
 import AudioPlayer, { PlayerHandle } from "../components/AudioPlayer";
 import NotesEditor from "../components/NotesEditor";
 import StatusBadge from "../components/StatusBadge";
+import JobProgress from "../components/JobProgress";
 import TodoList from "../components/TodoList";
 import Transcript from "../components/Transcript";
 import { Flashcards, Questions } from "../components/Practice";
@@ -233,6 +234,8 @@ export default function PageView({ pageId }: { pageId: string }) {
           </button>
         </div>
       )}
+
+      {live && <JobProgress r={live} />}
 
       {live?.status === "error" && (
         <div className="mt-4 flex items-center justify-between gap-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">

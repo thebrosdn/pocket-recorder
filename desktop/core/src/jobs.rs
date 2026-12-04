@@ -95,6 +95,33 @@ impl Worker {
         *woke = false;
     }
 
+    /// Moves progress from `from` towards `to` over about `expected_secs`,
+    /// slowing as it nears the end, until the returned flag is set.
+    fn progress_ticker(&self, id: &str, from: i64, to: i64, expected_secs: f64) -> Arc<AtomicBool> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (stop2, notify, lib, id) = (stop.clone(), self.notify.clone(), self.lib.clone(), id.to_string());
+        std::thread::spawn(move || {
+            let t0 = std::time::Instant::now();
+            let mut last = from;
+            while !stop2.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(1000));
+                if stop2.load(Ordering::Relaxed) {
+                    break;
+                }
+                let f = 1.0 - (-t0.elapsed().as_secs_f64() / expected_secs * 1.6).exp();
+                let p = from + ((to - from) as f64 * f) as i64;
+                if p != last {
+                    last = p;
+                    if let Ok(c) = lib.connect() {
+                        let _ = db::set_progress(&c, &id, p);
+                    }
+                    notify(JobEvent { recording_id: id.clone(), status: "generating".into(), progress: p, error: None });
+                }
+            }
+        });
+        stop
+    }
+
     fn emit(&self, recording_id: &str, status: &str, progress: i64, error: Option<String>) {
         (self.notify)(JobEvent { recording_id: recording_id.into(), status: status.into(), progress, error });
     }
@@ -187,8 +214,8 @@ impl Worker {
     fn generate(&self, id: &str) -> Result<()> {
         let mut conn = self.lib.connect()?;
         let rec = db::get_recording(&conn, id)?;
-        db::set_status(&conn, id, "generating", 0, None)?;
-        self.emit(id, "generating", 0, None);
+        db::set_status(&conn, id, "generating", 2, None)?;
+        self.emit(id, "generating", 2, None);
 
         let segments = db::list_segments(&conn, id)?;
         if segments.is_empty() {
@@ -210,14 +237,25 @@ impl Worker {
             }
         };
         let recipe = recipes::get(&recipe_id).unwrap();
-        self.emit(id, "generating", 30, None);
+        self.emit(id, "generating", 10, None);
 
         let extra = db::get_setting(&conn, "notes.extraInstructions")?.unwrap_or_default();
         let today = date_string(now_ms());
         let recorded = rec.recorded_at.map(date_string).unwrap_or_else(|| format!("on or shortly before {today}"));
         let system = recipes::notes_system(recipe, &today, &recorded, &extra);
         let user = format!("Transcript:\n\n{transcript}");
-        let raw = provider.complete_json(Tier::Strong, &system, &user, &recipes::notes_schema())?;
+        // The model gives no progress, so estimate it from how long notes for
+        // a transcript this long took last time.
+        let per_kchar = db::get_setting(&conn, "stats.genSecsPerKChar")?.and_then(|v| v.parse::<f64>().ok()).unwrap_or(2.0);
+        let expected = (15.0 + per_kchar * transcript.len() as f64 / 1000.0).clamp(15.0, 900.0);
+        let started = std::time::Instant::now();
+        let ticker = self.progress_ticker(id, 10, 95, expected);
+        let raw = provider.complete_json(Tier::Strong, &system, &user, &recipes::notes_schema());
+        ticker.store(true, Ordering::Relaxed);
+        let raw = raw?;
+        let took = started.elapsed().as_secs_f64();
+        let measured = ((took - 10.0).max(1.0) / (transcript.len().max(1000) as f64 / 1000.0)).clamp(0.2, 20.0);
+        let _ = db::set_setting(&conn, "stats.genSecsPerKChar", &format!("{:.3}", per_kchar * 0.5 + measured * 0.5));
         let notes: Notes = serde_json::from_value(raw.clone()).context("notes did not match the expected shape")?;
 
         let tasks = notes

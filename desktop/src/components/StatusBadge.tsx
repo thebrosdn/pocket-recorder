@@ -12,7 +12,6 @@ export default function StatusBadge({ r }: { r: Pick<Recording, "status" | "prog
     <span className={`inline-flex items-center gap-2 rounded-full px-2 py-0.5 text-xs font-medium ${color}`}>
       {busy && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-500" />}
       {STATUS_LABEL[r.status]}
-      {r.status === "transcribing" && r.progress > 0 && <span className="tabular-nums">{r.progress}%</span>}
     </span>
   );
 }

@@ -439,14 +439,37 @@ fn quiet_drive_errors() {}
 
 // ---------------------------------------------------------------- run
 
+/// Logs go to Library/logs/pocketrec.log (the window has no console), and
+/// panics are logged before the default handler runs.
+fn init_logging(root: &std::path::Path) {
+    let dir = root.join("logs");
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("pocketrec.log");
+    if std::fs::metadata(&path).map(|m| m.len() > 5 * 1024 * 1024).unwrap_or(false) {
+        let _ = std::fs::rename(&path, dir.join("pocketrec.old.log"));
+    }
+    let mut builder = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
+    if let Ok(file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        builder.target(env_logger::Target::Pipe(Box::new(file)));
+    }
+    let _ = builder.try_init();
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current().name().unwrap_or("unnamed").to_string();
+        log::error!("panic on thread {thread}: {info}");
+        default_hook(info);
+    }));
+    log::info!("PocketRecorder {} starting", env!("CARGO_PKG_VERSION"));
+}
+
 pub fn run() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     quiet_drive_errors();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let root = app.path().app_data_dir()?.join("Library");
+            init_logging(&root);
             let lib = Library::open(&root)?;
             // Let the webview play audio from the library.
             let _ = app.asset_protocol_scope().allow_directory(lib.root(), true);

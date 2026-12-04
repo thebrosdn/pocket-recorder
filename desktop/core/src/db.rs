@@ -714,8 +714,25 @@ pub fn finish_job(conn: &Connection, id: i64, error: Option<&str>) -> Result<()>
     Ok(())
 }
 
-/// Jobs left running by a crash or a closed app go back to the queue.
+/// How many times a job may be cut short by the app closing before we give
+/// up on it. A recording that crashes the speech engine would otherwise
+/// crash the app again every time it opens.
+pub const MAX_INTERRUPTED_ATTEMPTS: i64 = 2;
+
+pub const CRASHED_JOB_MESSAGE: &str = "PocketRecorder closed unexpectedly while working on this recording, so it stopped trying. \
+If \"Use the graphics card\" is on in Settings, turn it off and press Retry. A smaller speech model also helps.";
+
+/// Jobs left running by a crash or a closed app go back to the queue, unless
+/// they have already been interrupted too often.
 pub fn requeue_interrupted(conn: &Connection) -> Result<usize> {
+    let given_up: Vec<(i64, String)> = conn
+        .prepare("SELECT id, recording_id FROM jobs WHERE status = 'running' AND attempts >= ?1")?
+        .query_map([MAX_INTERRUPTED_ATTEMPTS], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (job, rec) in &given_up {
+        finish_job(conn, *job, Some(CRASHED_JOB_MESSAGE))?;
+        set_status(conn, rec, "error", 0, Some(CRASHED_JOB_MESSAGE))?;
+    }
     let n = conn.execute("UPDATE jobs SET status = 'pending' WHERE status = 'running'", [])?;
     conn.execute(
         "UPDATE recordings SET status = 'queued', progress = 0
@@ -738,6 +755,35 @@ mod tests {
         c.pragma_update(None, "foreign_keys", "ON").unwrap();
         migrate(&c).unwrap();
         c
+    }
+
+    #[test]
+    fn gives_up_on_jobs_that_keep_crashing() {
+        let mut c = mem();
+        let rec = insert_recording(
+            &mut c,
+            &NewRecording {
+                source_name: "REC0002.WAV",
+                source_size: 100,
+                source_kind: "card",
+                file_path: "audio/cd/cde.wav",
+                hash: "cde",
+                duration_ms: Some(1000),
+                recorded_at: None,
+                title: "REC0002.WAV",
+            },
+        )
+        .unwrap();
+        claim_job(&c).unwrap().unwrap();
+        set_status(&c, &rec.id, "transcribing", 10, None).unwrap();
+        assert_eq!(requeue_interrupted(&c).unwrap(), 1, "first crash retries");
+        claim_job(&c).unwrap().unwrap();
+        set_status(&c, &rec.id, "transcribing", 10, None).unwrap();
+        assert_eq!(requeue_interrupted(&c).unwrap(), 0, "second crash gives up");
+        assert!(claim_job(&c).unwrap().is_none());
+        let r = get_recording(&c, &rec.id).unwrap();
+        assert_eq!(r.status, "error");
+        assert_eq!(r.error.as_deref(), Some(CRASHED_JOB_MESSAGE));
     }
 
     #[test]

@@ -47,7 +47,8 @@ impl Transcriber {
             self.loaded = None;
             let mut params = WhisperContextParameters::default();
             params.use_gpu(use_gpu && gpu_compiled());
-            params.flash_attn(use_gpu && gpu_compiled());
+            // Flash attention crashes the Vulkan backend on some GPUs and drivers.
+            params.flash_attn(false);
             let path = model.to_str().ok_or_else(|| anyhow!("model path is not valid UTF-8"))?;
             let ctx = WhisperContext::new_with_params(path, params)
                 .with_context(|| format!("loading Whisper model {}", model.display()))?;

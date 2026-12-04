@@ -52,8 +52,12 @@ impl WorkerHandle {
 
 impl Worker {
     pub fn spawn(lib: Library, notify: Notify) -> Result<WorkerHandle> {
+        whisper_rs::install_logging_hooks();
         let conn = lib.connect()?;
-        db::requeue_interrupted(&conn)?;
+        let requeued = db::requeue_interrupted(&conn)?;
+        if requeued > 0 {
+            log::warn!("requeued {requeued} job(s) interrupted by the last shutdown");
+        }
         drop(conn);
         let w = Worker {
             lib,
@@ -129,6 +133,7 @@ impl Worker {
 
         db::set_status(&conn, id, "transcribing", 0, None)?;
         self.emit(id, "transcribing", 0, None);
+        log::info!("transcribing {id} ({}) with {model_id}, gpu {use_gpu}", rec.source_name);
 
         let path = self.lib.resolve(&rec.file_path);
         let mut samples = audio::load_for_whisper(&path).with_context(|| format!("reading {}", rec.source_name))?;
@@ -164,6 +169,7 @@ impl Worker {
             db::set_language(&conn, id, lang.as_deref().or(language.as_deref()))?;
             segs
         };
+        log::info!("transcribed {id}: {} segments", segs.len());
         let rows: Vec<(i64, i64, String)> = segs.into_iter().map(|s| (s.start_ms, s.end_ms, s.text)).collect();
         db::replace_segments(&mut conn, id, &rows)?;
         if rows.is_empty() {

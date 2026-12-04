@@ -51,7 +51,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ5Njc1QTMyRTBCMDU4QzMKUldURFdMRGdNbHBuMlZIdHBYdDlQSDZoRkZHaGkrc1N0OE4vb05DWEU5U2M1UTU5NUhvMzRLUGkK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVFRDU1QzQ0MzdBNDVFMEIKUldRTFhxUTNSRnpWN2hZekl3cUJua3kxOUIrM25QRG1LM21PS2lTMUwzZmNLeFRDa21IcGxCZjUK",
       "endpoints": [
         "https://github.com/thebrosdn/pocket-recorder/releases/latest/download/latest-gpu.json"
       ],

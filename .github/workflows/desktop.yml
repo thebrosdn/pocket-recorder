@@ -50,10 +50,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # rust-cache only caches the target dir under the workspace, and ours
+      # lives at C:\t, so cache the build output separately.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop
           key: ${{ matrix.flavor }}
+          cache-targets: false
+      - uses: actions/cache@v4
+        with:
+          path: C:\t
+          key: target-${{ matrix.flavor }}-${{ hashFiles('desktop/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            target-${{ matrix.flavor }}-${{ hashFiles('desktop/Cargo.lock') }}-
+            target-${{ matrix.flavor }}-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -81,6 +91,9 @@ jobs:
           "VULKAN_SDK=C:\VulkanSDK" | Out-File -FilePath $env:GITHUB_ENV -Append
           "C:\VulkanSDK\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append
 
+      - name: Drop installers from older cached builds
+        shell: pwsh
+        run: Remove-Item -Recurse -Force C:\t\release\bundle -ErrorAction SilentlyContinue
       - run: npm ci
       - name: Build (CPU)
         if: matrix.flavor == 'cpu'

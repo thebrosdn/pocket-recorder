@@ -154,9 +154,12 @@ fn claude_code(binary: Option<&str>, model: &str, workdir: &PathBuf, system: &st
     let out = wait_with_timeout(child, Duration::from_secs(15 * 60))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    let parsed: Value = serde_json::from_str(stdout.trim()).map_err(|_| {
+    let parsed = parse_claude_result(&stdout).ok_or_else(|| {
+        // Keep the raw output so a failure can be diagnosed later.
+        let dump = workdir.join("last-claude-output.txt");
+        let _ = std::fs::write(&dump, format!("exit: {}\n--- stdout ---\n{stdout}\n--- stderr ---\n{stderr}", out.status));
         let msg = if stderr.trim().is_empty() { stdout.trim() } else { stderr.trim() };
-        anyhow!("Claude Code failed: {}", first_line(msg))
+        anyhow!("Claude Code failed: {} (full output saved to {})", first_line(msg), dump.display())
     })?;
     if parsed["is_error"].as_bool().unwrap_or(false) || parsed["subtype"].as_str().is_some_and(|s| s != "success") {
         let msg = parsed["result"].as_str().unwrap_or("unknown error");
@@ -167,6 +170,29 @@ fn claude_code(binary: Option<&str>, model: &str, workdir: &PathBuf, system: &st
     }
     let text = parsed["result"].as_str().ok_or_else(|| anyhow!("Claude Code returned no result"))?;
     extract_json(text)
+}
+
+/// Finds the result object in `claude -p --output-format json` output. On
+/// Windows the JSON can arrive with a byte-order mark or with other text
+/// (update notices, warnings) before or after it, so scan for the object
+/// rather than parsing stdout whole.
+fn parse_claude_result(stdout: &str) -> Option<Value> {
+    let is_result = |v: &Value| v.is_object() && (v.get("type").is_some_and(|t| t == "result") || v.get("result").is_some());
+    let text = stdout.trim_start_matches('\u{feff}');
+    let mut start = 0;
+    while let Some(off) = text[start..].find('{') {
+        let at = start + off;
+        let mut values = serde_json::Deserializer::from_str(&text[at..]).into_iter::<Value>();
+        if let Some(Ok(v)) = values.next() {
+            if is_result(&v) {
+                return Some(v);
+            }
+            start = at + values.byte_offset().max(1);
+        } else {
+            start = at + 1;
+        }
+    }
+    None
 }
 
 fn wait_with_timeout(mut child: std::process::Child, limit: Duration) -> Result<std::process::Output> {
@@ -299,6 +325,21 @@ pub fn check(p: &Provider) -> ProviderCheck {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_result_with_noise() {
+        let json = r#"{"type":"result","subtype":"success","is_error":false,"result":"{}","structured_output":{"reply":"ready"}}"#;
+        for raw in [
+            json.to_string(),
+            format!("\u{feff}{json}\r\n"),
+            format!("A new version of Claude Code is available\r\n{json}\r\n"),
+            format!("{json}\r\n{{\"note\":1}}\r\nWarning: something\r\n"),
+        ] {
+            let v = parse_claude_result(&raw).unwrap_or_else(|| panic!("failed on {raw:?}"));
+            assert_eq!(v["structured_output"]["reply"], "ready");
+        }
+        assert!(parse_claude_result("Not logged in").is_none());
+    }
 
     #[test]
     fn json_from_fenced_text() {

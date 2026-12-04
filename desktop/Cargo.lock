@@ -2949,7 +2949,7 @@ dependencies = [
 
 [[package]]
 name = "pocketrec-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "hex",
@@ -2968,7 +2968,7 @@ dependencies = [
 
 [[package]]
 name = "pocketrec-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "env_logger",

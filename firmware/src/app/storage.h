@@ -18,6 +18,10 @@ bool removeRecording(const char* name);  // refuses anything but REC####.WAV
 File openRecording(const char* name);
 uint64_t totalBytes();
 uint64_t usedBytes();
+uint64_t freeBytes();
+
+// "/REC0007.WAV" -> "/REC0007.MRK", the bookmark file for that recording.
+void markPathFor(const char* wavPath, char* out, size_t outLen);
 
 bool mount();              // (re)mounts the card and rescans file numbers
 void unmount();

@@ -8,6 +8,7 @@
 
 #include "config.h"
 #include "portal_page.h"
+#include "settings.h"
 #include "storage.h"
 
 namespace wifisync {
@@ -344,7 +345,7 @@ bool start() {
 
   WiFi.mode(WIFI_AP);
   WiFi.softAPConfig(AP_IP, AP_IP, IPAddress(255, 255, 255, 0));
-  if (!WiFi.softAP(g_ssid, WIFI_AP_PASSWORD, WIFI_CHANNEL, 0, 4)) {
+  if (!WiFi.softAP(g_ssid, settings::get().wifiPassword, WIFI_CHANNEL, 0, 4)) {
     Serial.println("[wifi] softAP failed");
     WiFi.mode(WIFI_OFF);
     return false;

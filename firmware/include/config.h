@@ -26,6 +26,7 @@ enum MicGain : uint8_t {
   MIC_GAIN_50DB,  // pin driven LOW
   MIC_GAIN_40DB,  // pin driven HIGH             -> loud close speech
 };
+// Default only: SETTINGS.TXT on the card (mic_gain = 40 | 50 | 60) overrides it.
 #define MIC_GAIN_MODE MIC_GAIN_60DB
 
 // If SD chip select turns out to be GPIO3 it collides with the GAIN pin.
@@ -37,7 +38,7 @@ enum MicGain : uint8_t {
 #define ADC_OVERSAMPLE   4       // ADC runs at SAMPLE_RATE_HZ * this; samples are averaged
 #define ADC_CHANNEL_NUM  4       // ADC1_CH4 = GPIO5
 #define HPF_CUTOFF_HZ    30.0f   // one-pole DC-removal high pass
-#define DIGITAL_GAIN     1.0f    // linear gain applied after the high pass
+#define DIGITAL_GAIN     1.0f    // default linear gain after the high pass (SETTINGS.TXT: digital_gain)
 #define LIMITER_KNEE     24000   // soft limiter starts compressing above this (int16 scale)
 #define ADC_WARMUP_MS    150     // discard this much audio after the ADC starts
 
@@ -49,7 +50,7 @@ enum MicGain : uint8_t {
 // ---------------------------------------------------------------- UI / power
 #define DEBOUNCE_MS          30
 #define PWR_HOLD_SLEEP_MS    1500     // hold PWR this long to deep sleep
-#define IDLE_TIMEOUT_MS      (5UL * 60UL * 1000UL)
+#define IDLE_TIMEOUT_MIN     5        // default; SETTINGS.TXT idle_sleep_minutes, 0 = never
 
 #define CPU_MHZ_IDLE         80
 #define CPU_MHZ_RECORDING    160
@@ -66,11 +67,37 @@ enum MicGain : uint8_t {
 #define LED_WIFI_ON_MS       60
 #define LED_WIFI_GAP_MS      140
 
+#define LED_USB_ON_MS        1000     // USB drive: slow 1 s on, 1 s off
+#define LED_USB_PERIOD_MS    2000
+#define LED_MARK_OFF_MS      150      // bookmark: short flick off while recording
+#define LED_REFUSE_ON_MS     80       // button refused: two quick blinks
+#define LED_REFUSE_OFF_MS    120
+
+// ---------------------------------------------------------------- storage
+// Recording refuses to start, or stops, when the card has less than this free.
+#define CARD_RESERVE_BYTES   (8ULL * 1024 * 1024)
+// A WAV data chunk is limited to 4 GB; stop well before (about 37 h at 16 kHz).
+#define MAX_RECORDING_BYTES  (0xFFFFFFFFUL - 64UL * 1024 * 1024)
+#define SETTINGS_PATH        "/SETTINGS.TXT"
+#define LOG_PATH             "/SYSTEM.LOG"
+#define LOG_OLD_PATH         "/SYSTEM.OLD"
+#define LOG_MAX_BYTES        (256UL * 1024)   // SYSTEM.LOG rolls over to SYSTEM.OLD
+#define MARK_QUEUE_LEN       32               // bookmarks waiting to be written
+
+// ---------------------------------------------------------------- USB drive
+// In the `recorder` build (TinyUSB, ARDUINO_USB_MODE=0) the card appears as a
+// USB drive whenever a computer is connected and the recorder is idle.
+// SETTINGS.TXT usb_drive = no turns it off. The `recorder_serial` build leaves
+// it out entirely and keeps the simpler USB serial/JTAG port.
+#define USB_VENDOR           "PocketRc"     // 8 characters max
+#define USB_PRODUCT          "Recorder"     // 16 characters max
+#define CPU_MHZ_USB          160
+
 // ---------------------------------------------------------------- Wi-Fi sync
 // PWR short press while idle turns on the recorder's own access point. The
 // phone joins it, gets the captive page, and saves recordings as a ZIP.
 #define WIFI_SSID_PREFIX     "PocketRec-"   // + last 4 hex digits of the MAC
-#define WIFI_AP_PASSWORD     "pocketrec"    // WPA2, 8+ characters. Change this.
+#define WIFI_AP_PASSWORD     "pocketrec"    // default; SETTINGS.TXT wifi_password (8-63 characters)
 #define WIFI_CHANNEL         6
 #define WIFI_IDLE_TIMEOUT_MS (10UL * 60UL * 1000UL)  // off after 10 min without requests
 #define CPU_MHZ_WIFI         160

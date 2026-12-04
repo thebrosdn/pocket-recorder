@@ -107,13 +107,15 @@ jobs:
         shell: pwsh
         run: Remove-Item -Recurse -Force C:\t\release\bundle -ErrorAction SilentlyContinue
       - run: npm ci
+      # pwsh, not bash: Git Bash puts its own link.exe ahead of MSVC's.
       - name: Build
-        shell: bash
+        shell: pwsh
         run: |
-          args=()
-          if [ "${{ matrix.flavor }}" = gpu ]; then args+=(--features vulkan); fi
-          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then args+=(--config src-tauri/tauri.updater.conf.json); fi
-          npm run tauri build -- "${args[@]}"
+          $a = @()
+          if ("${{ matrix.flavor }}" -eq "gpu") { $a += "--features", "vulkan" }
+          if ($env:TAURI_SIGNING_PRIVATE_KEY) { $a += "--config", "src-tauri/tauri.updater.conf.json" }
+          npm run tauri build -- @a
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Name the installer after its flavor
         shell: bash

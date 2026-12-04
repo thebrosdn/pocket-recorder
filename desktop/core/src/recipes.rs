@@ -79,6 +79,9 @@ fn array(items: Value) -> Value {
     json!({ "type": "array", "items": items })
 }
 
+/// How a note point is coloured in the editor.
+pub const POINT_KINDS: [&str; 6] = ["point", "definition", "example", "formula", "important", "exam"];
+
 /// The JSON Schema every recipe must return.
 pub fn notes_schema() -> Value {
     let s = json!({ "type": "string" });
@@ -91,7 +94,10 @@ pub fn notes_schema() -> Value {
             "tags": array(json!({ "type": "string", "description": "lowercase topic tag" })),
             "sections": array(json!({
                 "type": "object", "additionalProperties": false,
-                "properties": { "heading": s, "points": array(timed(json!({ "text": s }))) },
+                "properties": { "heading": s, "points": array(timed(json!({
+                    "text": { "type": "string", "description": "May use **term** and ==key phrase== markup, see the instructions" },
+                    "kind": { "type": "string", "enum": POINT_KINDS }
+                }))) },
                 "required": ["heading", "points"]
             })),
             "key_terms": array(json!({
@@ -170,6 +176,11 @@ Today is {today}. The recording was made {recorded}. Resolve relative dates (\"n
 The transcript comes from speech recognition and has errors: fix obvious mis-hearings from context, never invent content that was not said.
 Each transcript line starts with its timestamp in square brackets. Set \"at\" on every item to the timestamp of the line it mainly comes from, written exactly as in the transcript (without brackets).
 Write in the language of the transcript. Be specific: names, numbers, examples. No filler such as \"the speaker discussed\".
+Make the notes easy to scan, because the app colour-codes them:
+- Set \"kind\" on every section point: \"definition\" (what something is), \"example\" (a worked example or illustration), \"formula\" (an equation, rule or procedure), \"important\" (a key idea the rest depends on), \"exam\" (the speaker said it will be assessed, or stressed remembering it), otherwise \"point\". Use \"important\" and \"exam\" sparingly so they stand out.
+- In point text, wrap technical terms the first time they appear in a section in **double asterisks**.
+- Wrap the single most important phrase of a point in ==double equals== (a few words, at most one per point, and not on every point).
+- Use no other markup.
 Return only the JSON object.
 
 Recipe: {}
@@ -205,7 +216,16 @@ pub struct Notes {
 #[serde(default)]
 pub struct Section {
     pub heading: String,
-    pub points: Vec<Timed>,
+    pub points: Vec<Point>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Point {
+    pub text: String,
+    pub at: String,
+    /// One of POINT_KINDS; empty in notes made before colour coding.
+    pub kind: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]

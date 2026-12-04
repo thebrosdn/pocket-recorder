@@ -10,7 +10,8 @@ on:
 
 concurrency:
   group: desktop-${{ github.ref }}
-  cancel-in-progress: true
+  # Queue instead of cancelling, so a push never stops a release mid-way.
+  cancel-in-progress: false
 
 defaults:
   run:

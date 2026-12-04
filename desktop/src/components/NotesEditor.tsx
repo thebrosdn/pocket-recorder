@@ -3,22 +3,23 @@ import { useCreateBlockNote } from "@blocknote/react";
 import { BlockNoteView } from "@blocknote/mantine";
 import { isDarkTheme, storedTheme } from "../theme";
 import { api } from "../api";
+import type { SeedBlock } from "../notes";
 
 /**
  * The block editor for a page. Saves as you type. When a recording page has
- * no saved document yet, the generated notes (as Markdown) seed it.
+ * no saved document yet, the generated notes (colour-coded blocks) seed it.
  * Timestamp links (#t=<seconds>) inside the notes seek the audio player.
  */
 export default function NotesEditor({
   pageId,
   content,
-  seedMarkdown,
+  seedBlocks,
   onSeek,
   placeholder,
 }: {
   pageId: string;
   content: string | null;
-  seedMarkdown: string | null;
+  seedBlocks: SeedBlock[] | null;
   onSeek?: (ms: number) => void;
   placeholder?: string;
 }) {
@@ -31,10 +32,10 @@ export default function NotesEditor({
 
   // First open of a freshly generated recording: fill from the notes.
   useEffect(() => {
-    if (content || !seedMarkdown) return;
+    if (content || !seedBlocks?.length) return;
     programmatic.current = true;
-    const blocks = editor.tryParseMarkdownToBlocks(seedMarkdown);
-    editor.replaceBlocks(editor.document, blocks);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    editor.replaceBlocks(editor.document, seedBlocks as any);
     programmatic.current = false;
     api.updatePageContent(pageId, JSON.stringify(editor.document), false).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps

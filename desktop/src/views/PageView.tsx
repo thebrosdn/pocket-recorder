@@ -5,7 +5,7 @@ import { FolderOpen, MoreHorizontal, RefreshCw, Sparkles, Trash2 } from "lucide-
 import { api, errorText, PageBundle, Recipe } from "../api";
 import { useApp } from "../App";
 import { dateTime, duration } from "../format";
-import { notesToMarkdown } from "../notes";
+import { notesToBlocks } from "../notes";
 import AudioPlayer, { PlayerHandle } from "../components/AudioPlayer";
 import NotesEditor from "../components/NotesEditor";
 import StatusBadge from "../components/StatusBadge";
@@ -63,7 +63,7 @@ export default function PageView({ pageId }: { pageId: string }) {
   const seek = (ms: number) => player.current?.seek(ms);
   const practice = b.questions.filter((q) => q.kind !== "flashcard");
   const cards = b.questions.filter((q) => q.kind === "flashcard");
-  const seed = rec ? notesToMarkdown(rec.notesJson) : null;
+  const seed = rec ? notesToBlocks(rec.notesJson) : null;
   const waitingForNotes = rec && !rec.notesJson && !page.content;
   const suggested = categories.find((c) => c.id === page.suggestedCategoryId);
 
@@ -281,7 +281,7 @@ export default function PageView({ pageId }: { pageId: string }) {
               key={`${page.id}-${editorKey}`}
               pageId={page.id}
               content={page.content}
-              seedMarkdown={seed}
+              seedBlocks={seed}
               onSeek={seek}
               placeholder={rec ? "Write notes, or type / for blocks" : "Start writing, or type / for blocks"}
             />

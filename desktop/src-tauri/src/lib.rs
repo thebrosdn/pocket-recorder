@@ -84,7 +84,15 @@ struct UpdateProgress {
 
 #[tauri::command]
 async fn check_update(app: AppHandle) -> Res<Option<UpdateInfo>> {
-    let update = find_update(&app).await.map_err(|e| format!("Could not check for updates: {e:#}"))?;
+    let update = find_update(&app).await.map_err(|e| {
+        let msg = format!("{e:#}");
+        // A missing feed (404) means nothing has been published yet.
+        if msg.contains("valid release JSON") {
+            "No updates have been published yet. Try again later.".to_string()
+        } else {
+            format!("Could not check for updates: {msg}")
+        }
+    })?;
     Ok(update.map(|u| UpdateInfo { version: u.version.clone(), notes: u.body.clone() }))
 }
 

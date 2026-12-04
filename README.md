@@ -26,35 +26,73 @@ Install PlatformIO (`pip install platformio`), then from `firmware/`:
 | 1. LED + buttons | `pio run -e test_blink -t upload` | LED blinks; held button keeps it lit; presses print on serial |
 | 2. microSD | `pio run -e test_sd -t upload` | Prints which CS pin works (21 or 3) and write speed |
 | 3. Mic | `pio run -e test_adc -t upload` | Average sits steady; peak-to-peak swings when you talk |
-| 4+. Recorder | `pio run -e recorder -t upload` | Record, pull the card, listen |
+| 4+. Recorder | `pio run -e recorder -t upload` | Record, plug into the computer, listen |
 
 Watch serial output with `pio device monitor`. If a board won't take an upload, hold BOOT
 while plugging in USB.
+
+`recorder` uses the ESP32-S3's full USB mode so the card can show up as a USB drive.
+`recorder_serial` is the same firmware on the simpler USB port, without drive mode. Use it
+if drive mode ever gives trouble. Every push builds all of these on GitHub (the
+**firmware** workflow), and the `recorder` images can be downloaded from the run.
 
 ### Using it
 
 | Action | Result |
 |---|---|
 | REC press | start / stop recording (LED solid while recording) |
-| PWR short press | Wi-Fi sync on / off (see below) |
+| PWR short press while recording | bookmark (LED flicks off briefly) |
+| PWR short press while idle | Wi-Fi sync on / off (see below) |
 | REC press in Wi-Fi sync | Wi-Fi off, start recording |
 | PWR hold 1.5 s | stop recording if needed, one blink, deep sleep |
-| PWR press while asleep | wake (long blink at boot) |
+| REC or PWR while asleep | wake to idle (long blink at boot) |
 | 5 min idle | deep sleep (Wi-Fi sync turns itself off after 10 min unused) |
+| plug into a computer while idle | the card appears as a USB drive until you eject it |
 
 | LED | Meaning |
 |---|---|
 | one long blink | booting |
 | short blink every 3 s | idle, ready |
 | solid | recording |
+| brief flick off while solid | bookmark saved |
 | two short blinks every 2 s | Wi-Fi sync on |
-| three fast blinks, repeating | SD card missing or failed |
+| 1 s on, 1 s off | USB drive mode |
+| two quick blinks, once | button refused (card full, or the computer has the card) |
+| three fast blinks, repeating | SD card missing, failed or full |
+
+### Files on the card
+
+| File | What it holds |
+|---|---|
+| `REC0001.WAV`, ... | recordings, 16 kHz 16-bit mono |
+| `REC0001.MRK` | bookmarks for that recording, one time in seconds per line |
+| `SETTINGS.TXT` | settings, written with defaults on first boot (below) |
+| `SYSTEM.LOG` | boots, recordings, errors, sleep; rolls over to `SYSTEM.OLD` at 256 KB |
+
+`SETTINGS.TXT` is plain `name = value` lines, read each time the recorder wakes or the card
+is remounted. Bad lines are skipped and noted in `SYSTEM.LOG`.
+
+| Setting | Default | Values |
+|---|---|---|
+| `mic_gain` | 60 | 40, 50 or 60 dB (MAX9814 maximum gain) |
+| `digital_gain` | 1.0 | 0.25 to 16 |
+| `idle_sleep_minutes` | 5 | 0 (never) to 240 |
+| `usb_drive` | yes | yes or no |
+| `wifi_password` | pocketrec | 8 to 63 characters |
+
+### USB drive mode
+
+When the recorder is idle and a computer (not just a charger) is on the other end of the
+cable, the card shows up as a drive. Recording and Wi-Fi are refused meanwhile, because two
+things writing to one card would corrupt it. Eject the drive in Explorer or Finder (or
+unplug) and the recorder takes the card back, rereading it so deletions and settings
+changes take effect. If you plug in while recording, the drive appears once you stop.
 
 ### Getting recordings onto your phone
 
 1. Press **PWR** once. The LED starts double-blinking.
-2. On the phone, join the Wi-Fi **PocketRec-XXXX** (password `WIFI_AP_PASSWORD` in
-   `config.h`, `pocketrec` until you change it).
+2. On the phone, join the Wi-Fi **PocketRec-XXXX** (password `wifi_password` in
+   `SETTINGS.TXT`, `pocketrec` until you change it).
 3. The recorder's page pops up by itself. iOS can't save files from that pop-up, so tap
    **Done**, open **Safari**, and go to **192.168.4.1**.
 4. Tap **Save as ZIP**. It lands in Files → Downloads.

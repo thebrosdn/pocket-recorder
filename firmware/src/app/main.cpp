@@ -164,18 +164,13 @@ void stopUsbDrive() {
 }
 
 const char* wakeReason() {
-  switch (esp_sleep_get_wakeup_cause()) {
-    case ESP_SLEEP_WAKEUP_EXT1: {
-      uint64_t pins = esp_sleep_get_ext1_wakeup_status();
-      return pins & (1ULL << PIN_REC) ? "REC" : "PWR";
-    }
-    case ESP_SLEEP_WAKEUP_EXT0:
-      return "PWR";
-    case ESP_SLEEP_WAKEUP_UNDEFINED:
-      return "power on or reset";
-    default:
-      return "other";
+  uint32_t causes = esp_sleep_get_wakeup_causes();
+  if (causes & BIT(ESP_SLEEP_WAKEUP_EXT1)) {
+    uint64_t pins = esp_sleep_get_ext1_wakeup_status();
+    return pins & (1ULL << PIN_REC) ? "REC" : "PWR";
   }
+  if (causes & BIT(ESP_SLEEP_WAKEUP_EXT0)) return "PWR";
+  return causes ? "other" : "power on or reset";
 }
 
 void updateLed(uint32_t now) {

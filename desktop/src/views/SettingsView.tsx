@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { CheckCircle2, Download, FolderOpen, XCircle } from "lucide-react";
-import { api, errorText, ProviderCheck } from "../api";
+import { listen } from "@tauri-apps/api/event";
+import { CheckCircle2, Download, FolderOpen, RefreshCw, XCircle } from "lucide-react";
+import { api, errorText, ProviderCheck, UpdateProgress } from "../api";
 import { useApp } from "../App";
 
 const LANGUAGES: [string, string][] = [
@@ -259,6 +260,8 @@ export default function SettingsView() {
         </p>
       </Group>
 
+      <Updates />
+
       <Group title="Library">
         <div className="flex items-center justify-between gap-3 text-sm">
           <code className="truncate text-stone-600">{info?.libraryPath}</code>
@@ -311,5 +314,81 @@ function Choice({ checked, onChange, title, text }: { checked: boolean; onChange
         <div className="text-xs text-stone-500">{text}</div>
       </div>
     </label>
+  );
+}
+
+function Updates() {
+  const { info, update, setUpdate, toast } = useApp();
+  const [state, setState] = useState<"idle" | "checking" | "latest" | "installing">("idle");
+  const [progress, setProgress] = useState<UpdateProgress | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const un = listen<UpdateProgress>("update-progress", (e) => setProgress(e.payload));
+    return () => {
+      un.then((f) => f());
+    };
+  }, []);
+
+  async function check() {
+    setState("checking");
+    setError(null);
+    try {
+      const u = await api.checkUpdate();
+      setUpdate(u);
+      setState(u ? "idle" : "latest");
+    } catch (e) {
+      setError(errorText(e));
+      setState("idle");
+    }
+  }
+
+  async function install() {
+    setState("installing");
+    setError(null);
+    setProgress(null);
+    try {
+      // The app closes and reopens on the new version when this succeeds.
+      await api.installUpdate();
+    } catch (e) {
+      setError(errorText(e));
+      toast(errorText(e), "error");
+      setState("idle");
+    }
+  }
+
+  const pct = progress?.total ? Math.min(100, Math.round((progress.got / progress.total) * 100)) : null;
+
+  return (
+    <Group title="Updates">
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <span className="text-stone-700">You have version {info?.version ?? "..."}.</span>
+        {update ? (
+          <button className="btn btn-primary" onClick={install} disabled={state === "installing"}>
+            <Download size={14} />
+            {state === "installing"
+              ? pct != null
+                ? `Downloading ${pct}%`
+                : "Downloading..."
+              : `Install version ${update.version}`}
+          </button>
+        ) : (
+          <button className="btn" onClick={check} disabled={state === "checking"}>
+            <RefreshCw size={14} className={state === "checking" ? "animate-spin" : ""} />
+            {state === "checking" ? "Checking..." : "Check for updates"}
+          </button>
+        )}
+        {state === "latest" && (
+          <span className="flex items-center gap-1.5 text-emerald-700">
+            <CheckCircle2 size={16} /> You have the latest version.
+          </span>
+        )}
+      </div>
+      {update?.notes && <p className="mt-2 whitespace-pre-wrap text-sm text-stone-500">{update.notes}</p>}
+      {state === "installing" && (
+        <p className="mt-2 text-sm text-stone-500">The app closes, installs the update and opens again by itself. Your library is kept.</p>
+      )}
+      {error && <p className="mt-2 text-sm text-red-700">{error}</p>}
+    </Group>
   );
 }

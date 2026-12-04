@@ -129,6 +129,30 @@ pub fn classify_schema() -> Value {
     })
 }
 
+/// Asks which of the user's subjects a recording belongs to. "none" when
+/// nothing fits; the user confirms whatever comes back.
+pub fn category_schema(names: &[String]) -> Value {
+    let mut options: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
+    options.push("none");
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": { "subject": { "type": "string", "enum": options } },
+        "required": ["subject"]
+    })
+}
+
+pub fn category_system(names: &[String]) -> String {
+    let mut s = String::from(
+        "You file a student's notes into their subjects. Pick the one subject the notes below belong to, \
+or \"none\" if none of them clearly fits. Only use a subject from this list:\n",
+    );
+    for n in names {
+        s.push_str(&format!("- {n}\n"));
+    }
+    s
+}
+
 pub fn classify_system() -> String {
     let mut s = String::from(
         "You sort voice recordings. Read the start of the transcript and pick the recipe that fits best.\nRecipes:\n",

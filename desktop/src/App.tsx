@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { MantineProvider } from "@mantine/core";
-import { api, AppInfo, CardInfo, DownloadEvent, errorText, ImportOutcome, JobEvent, ModelStatus, PageSummary, Recording, Settings } from "./api";
+import { api, AppInfo, CardInfo, Category, UpdateInfo, DownloadEvent, errorText, ImportOutcome, JobEvent, ModelStatus, PageSummary, Recording, Settings } from "./api";
 import Sidebar from "./components/Sidebar";
 import Toasts, { Toast } from "./components/Toasts";
 import Inbox from "./views/Inbox";
@@ -17,6 +17,7 @@ interface AppCtx {
   go: (r: Route) => void;
   recordings: Recording[];
   pages: PageSummary[];
+  categories: Category[];
   settings: Settings;
   info: AppInfo | null;
   models: ModelStatus[];
@@ -34,6 +35,9 @@ interface AppCtx {
   /** Bumped whenever a job event arrives, so open pages can reload. */
   jobTick: number;
   lastJob: JobEvent | null;
+  /** A newer version found by the startup check or the Settings button. */
+  update: UpdateInfo | null;
+  setUpdate: (u: UpdateInfo | null) => void;
 }
 
 export interface ModelDownload {
@@ -49,6 +53,7 @@ export default function App() {
   const [route, setRoute] = useState<Route>({ view: "inbox" });
   const [recordings, setRecordings] = useState<Recording[]>([]);
   const [pages, setPages] = useState<PageSummary[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [settings, setSettings] = useState<Settings>({});
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [models, setModels] = useState<ModelStatus[]>([]);
@@ -57,6 +62,7 @@ export default function App() {
   const [jobTick, setJobTick] = useState(0);
   const [lastJob, setLastJob] = useState<JobEvent | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [downloads, setDownloads] = useState<Record<string, ModelDownload>>({});
   const toastId = useRef(0);
 
@@ -68,9 +74,10 @@ export default function App() {
 
   const refresh = useCallback(async () => {
     try {
-      const [r, p, i] = await Promise.all([api.listRecordings(), api.listPages(), api.appInfo()]);
+      const [r, p, i, c] = await Promise.all([api.listRecordings(), api.listPages(), api.appInfo(), api.listCategories()]);
       setRecordings(r);
       setPages(p);
+      setCategories(c);
       setInfo(i);
     } catch (e) {
       toast(errorText(e), "error");
@@ -128,6 +135,21 @@ export default function App() {
     refreshModels();
     api.scanCards().then(setCards).catch(() => {});
   }, [refresh, refreshSettings, refreshModels]);
+
+  // Quiet update check shortly after start; failures (offline) stay silent.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      api
+        .checkUpdate()
+        .then((u) => {
+          if (!u) return;
+          setUpdate(u);
+          toast(`Version ${u.version} is available. Install it from Settings.`, "info");
+        })
+        .catch(() => {});
+    }, 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   // Backend events.
   useEffect(() => {
@@ -198,6 +220,7 @@ export default function App() {
       go: setRoute,
       recordings,
       pages,
+      categories,
       settings,
       info,
       models,
@@ -213,8 +236,10 @@ export default function App() {
       lastJob,
       downloads,
       startDownload,
+      update,
+      setUpdate,
     }),
-    [downloads, startDownload, route, recordings, pages, settings, info, models, cards, refresh, refreshSettings, refreshModels, setSetting, toast, importFiles, reportImport, jobTick, lastJob],
+    [update, downloads, startDownload, route, recordings, pages, categories, settings, info, models, cards, refresh, refreshSettings, refreshModels, setSetting, toast, importFiles, reportImport, jobTick, lastJob],
   );
 
   return (

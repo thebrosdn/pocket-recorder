@@ -35,6 +35,8 @@ export interface Page {
   edited: boolean;
   createdAt: number;
   updatedAt: number;
+  categoryId: string | null;
+  suggestedCategoryId: string | null;
 }
 
 export interface PageSummary {
@@ -43,6 +45,25 @@ export interface PageSummary {
   icon: string | null;
   parentId: string | null;
   updatedAt: number;
+  kind: "note" | "recording";
+  categoryId: string | null;
+  suggestedCategoryId: string | null;
+}
+
+export interface UpdateInfo {
+  version: string;
+  notes: string | null;
+}
+
+export interface UpdateProgress {
+  got: number;
+  total: number | null;
+}
+
+export interface Category {
+  id: string;
+  name: string;
+  position: number;
 }
 
 export interface Segment {
@@ -163,6 +184,13 @@ export const api = {
 
   openPage: (pageId: string) => invoke<PageBundle>("open_page", { pageId }),
   listPages: () => invoke<PageSummary[]>("list_pages"),
+  listCategories: () => invoke<Category[]>("list_categories"),
+  createCategory: (name: string) => invoke<Category>("create_category", { name }),
+  renameCategory: (id: string, name: string) => invoke<void>("rename_category", { id, name }),
+  deleteCategory: (id: string) => invoke<void>("delete_category", { id }),
+  setPageCategory: (pageId: string, categoryId: string | null) => invoke<void>("set_page_category", { pageId, categoryId }),
+  dismissCategorySuggestion: (pageId: string) => invoke<void>("dismiss_category_suggestion", { pageId }),
+  suggestPageCategory: (pageId: string) => invoke<string | null>("suggest_page_category", { pageId }),
   createPage: (title: string, parentId: string | null = null) => invoke<Page>("create_page", { title, parentId }),
   updatePageTitle: (id: string, title: string) => invoke<void>("update_page_title", { id, title }),
   updatePageIcon: (id: string, icon: string | null) => invoke<void>("update_page_icon", { id, icon }),
@@ -195,6 +223,8 @@ export const api = {
   listModels: () => invoke<ModelStatus[]>("list_models"),
   downloadModel: (id: string) => invoke<void>("download_model", { id }),
   installModelFile: (id: string, path: string) => invoke<void>("install_model_file", { id, path }),
+  checkUpdate: () => invoke<UpdateInfo | null>("check_update"),
+  installUpdate: () => invoke<void>("install_update"),
   logError: (message: string) => invoke<void>("log_frontend_error", { message }),
   checkLlm: () => invoke<ProviderCheck>("check_llm"),
   findClaudeCode: () => invoke<string | null>("find_claude_code"),

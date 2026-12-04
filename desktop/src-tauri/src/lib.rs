@@ -49,6 +49,67 @@ fn app_info(app: AppHandle, state: State<'_, AppState>) -> Res<AppInfo> {
     })
 }
 
+// ---------------------------------------------------------------- updates
+
+/// GPU and CPU builds update from their own feed, so an update never swaps
+/// one for the other.
+fn update_feed() -> &'static str {
+    if transcribe::gpu_compiled() {
+        "https://github.com/thebrosdn/pocket-recorder/releases/latest/download/latest-gpu.json"
+    } else {
+        "https://github.com/thebrosdn/pocket-recorder/releases/latest/download/latest-cpu.json"
+    }
+}
+
+async fn find_update(app: &AppHandle) -> anyhow::Result<Option<tauri_plugin_updater::Update>> {
+    use tauri_plugin_updater::UpdaterExt;
+    let url: tauri::Url = update_feed().parse()?;
+    let updater = app.updater_builder().endpoints(vec![url])?.build()?;
+    Ok(updater.check().await?)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateInfo {
+    version: String,
+    notes: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateProgress {
+    got: u64,
+    total: Option<u64>,
+}
+
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Res<Option<UpdateInfo>> {
+    let update = find_update(&app).await.map_err(|e| format!("Could not check for updates: {e:#}"))?;
+    Ok(update.map(|u| UpdateInfo { version: u.version.clone(), notes: u.body.clone() }))
+}
+
+/// Downloads the newest version, runs its installer and restarts.
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Res<()> {
+    let Some(update) = find_update(&app).await.map_err(errs)? else {
+        return Err("You already have the latest version.".into());
+    };
+    log::info!("installing update {}", update.version);
+    let mut got = 0u64;
+    let progress_app = app.clone();
+    update
+        .download_and_install(
+            move |chunk, total| {
+                got += chunk as u64;
+                let _ = progress_app.emit("update-progress", UpdateProgress { got, total });
+            },
+            || {},
+        )
+        .await
+        .map_err(|e| format!("The update failed: {e}"))?;
+    app.restart();
+}
+
 #[tauri::command(async)]
 fn get_settings(state: State<'_, AppState>) -> Res<serde_json::Map<String, serde_json::Value>> {
     let conn = state.lib.connect().map_err(errs)?;
@@ -102,7 +163,48 @@ fn open_page(state: State<'_, AppState>, page_id: String) -> Res<PageBundle> {
 #[tauri::command(async)]
 fn list_pages(state: State<'_, AppState>) -> Res<Vec<PageSummary>> {
     let conn = state.lib.connect().map_err(errs)?;
-    db::list_note_pages(&conn).map_err(errs)
+    db::list_pages(&conn).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn list_categories(state: State<'_, AppState>) -> Res<Vec<db::Category>> {
+    let conn = state.lib.connect().map_err(errs)?;
+    db::list_categories(&conn).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn create_category(state: State<'_, AppState>, name: String) -> Res<db::Category> {
+    let conn = state.lib.connect().map_err(errs)?;
+    db::create_category(&conn, &name).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn rename_category(state: State<'_, AppState>, id: String, name: String) -> Res<()> {
+    let conn = state.lib.connect().map_err(errs)?;
+    db::rename_category(&conn, &id, &name).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn delete_category(state: State<'_, AppState>, id: String) -> Res<()> {
+    let conn = state.lib.connect().map_err(errs)?;
+    db::delete_category(&conn, &id).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn set_page_category(state: State<'_, AppState>, page_id: String, category_id: Option<String>) -> Res<()> {
+    let conn = state.lib.connect().map_err(errs)?;
+    db::set_page_category(&conn, &page_id, category_id.as_deref()).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn dismiss_category_suggestion(state: State<'_, AppState>, page_id: String) -> Res<()> {
+    let conn = state.lib.connect().map_err(errs)?;
+    db::dismiss_category_suggestion(&conn, &page_id).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn suggest_page_category(state: State<'_, AppState>, page_id: String) -> Res<Option<String>> {
+    pocketrec_core::jobs::suggest_category_for_page(&state.lib, &page_id).map_err(errs)
 }
 
 #[tauri::command(async)]
@@ -472,6 +574,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let root = app.path().app_data_dir()?.join("Library");
             init_logging(&root);
@@ -494,6 +597,13 @@ pub fn run() {
             list_recipes,
             open_page,
             list_pages,
+            list_categories,
+            create_category,
+            rename_category,
+            delete_category,
+            set_page_category,
+            dismiss_category_suggestion,
+            suggest_page_category,
             create_page,
             update_page_title,
             update_page_icon,
@@ -523,6 +633,8 @@ pub fn run() {
             check_llm,
             find_claude_code,
             log_frontend_error,
+            check_update,
+            install_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running PocketRecorder Desktop");

@@ -1,10 +1,10 @@
 name: Desktop app
 
+# Every push builds the installers. A push whose app version has no release
+# yet also publishes one, which the app's "Check for updates" picks up.
 on:
   push:
-    branches: [main]
-    paths: ["desktop/**", ".github/workflows/desktop.yml"]
-  pull_request:
+    branches: [main, desktop-phase1]
     paths: ["desktop/**", ".github/workflows/desktop.yml"]
   workflow_dispatch:
 
@@ -55,6 +55,10 @@ jobs:
       GGML_AVX2: "ON"
       GGML_FMA: "ON"
       GGML_F16C: "ON"
+      # Signs the update files. Without the secret the installers still
+      # build, but no update is published.
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -103,17 +107,78 @@ jobs:
         shell: pwsh
         run: Remove-Item -Recurse -Force C:\t\release\bundle -ErrorAction SilentlyContinue
       - run: npm ci
-      - name: Build (CPU)
-        if: matrix.flavor == 'cpu'
-        run: npm run tauri build
-      - name: Build (GPU, Vulkan)
-        if: matrix.flavor == 'gpu'
-        run: npm run tauri build -- --features vulkan
+      - name: Build
+        shell: bash
+        run: |
+          args=()
+          if [ "${{ matrix.flavor }}" = gpu ]; then args+=(--features vulkan); fi
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then args+=(--config src-tauri/tauri.updater.conf.json); fi
+          npm run tauri build -- "${args[@]}"
+
+      - name: Name the installer after its flavor
+        shell: bash
+        run: |
+          cd /c/t/release/bundle/nsis
+          for f in *_x64-setup.exe*; do mv "$f" "${f/_x64-setup/_x64-${{ matrix.flavor }}-setup}"; done
+          ls -la
 
       - uses: actions/upload-artifact@v4
         with:
           name: PocketRecorder-windows-${{ matrix.flavor }}
           path: |
             C:/t/release/bundle/nsis/*.exe
-            C:/t/release/bundle/msi/*.msi
+            C:/t/release/bundle/nsis/*.sig
           if-no-files-found: error
+
+  release:
+    name: Publish update
+    needs: [test, windows]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check for a new version
+        id: v
+        run: |
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "v$version is already published; bump the version to publish an update."
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@v4
+        if: steps.v.outputs.new == 'true'
+        with:
+          path: ${{ runner.temp }}/dist
+          merge-multiple: true
+      - name: Publish release and update feeds
+        if: steps.v.outputs.new == 'true'
+        run: |
+          set -euo pipefail
+          v=${{ steps.v.outputs.version }}
+          dist=${{ runner.temp }}/dist
+          ls -la "$dist"
+          if ! ls "$dist"/*.sig >/dev/null 2>&1; then
+            echo "::warning::No update signatures. Add the TAURI_SIGNING_PRIVATE_KEY secret to publish updates."
+            exit 0
+          fi
+          base="https://github.com/${{ github.repository }}/releases/download/v$v"
+          prev=$(git describe --tags --abbrev=0 2>/dev/null || true)
+          notes=$(git log --no-merges --pretty='- %s' ${prev:+$prev..}HEAD -- . | head -20)
+          for flavor in cpu gpu; do
+            exe="PocketRecorder_${v}_x64-${flavor}-setup.exe"
+            jq -n --arg v "$v" --arg notes "$notes" --arg sig "$(cat "$dist/$exe.sig")" --arg url "$base/$exe" \
+              --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              '{version: $v, notes: $notes, pub_date: $date, platforms: {"windows-x86_64": {signature: $sig, url: $url}}}' \
+              > "$dist/latest-$flavor.json"
+          done
+          gh release create "v$v" --target "${{ github.sha }}" --title "PocketRecorder $v" --notes "$notes" --latest \
+            "$dist"/*.exe "$dist"/latest-*.json

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{new_id, now_ms};
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS settings (
@@ -104,6 +104,19 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, id);
 "#;
 
+/// Subjects (categories) for pages. A page has the subject the user chose and,
+/// until they answer, the one the AI suggested.
+const SCHEMA_V2: &str = r#"
+CREATE TABLE IF NOT EXISTS categories (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  position   INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+ALTER TABLE pages ADD COLUMN category_id TEXT REFERENCES categories(id) ON DELETE SET NULL;
+ALTER TABLE pages ADD COLUMN suggested_category_id TEXT REFERENCES categories(id) ON DELETE SET NULL;
+"#;
+
 pub fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
     conn.busy_timeout(std::time::Duration::from_secs(10))?;
@@ -118,6 +131,9 @@ fn migrate(conn: &Connection) -> Result<()> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
     if version < 1 {
         conn.execute_batch(SCHEMA_V1)?;
+    }
+    if version < 2 {
+        conn.execute_batch(&format!("BEGIN; {SCHEMA_V2} PRAGMA user_version = 2; COMMIT;"))?;
     }
     if version != SCHEMA_VERSION {
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -167,9 +183,12 @@ pub struct Page {
     pub edited: bool,
     pub created_at: i64,
     pub updated_at: i64,
+    pub category_id: Option<String>,
+    pub suggested_category_id: Option<String>,
 }
 
-const PAGE_COLS: &str = "id, title, icon, parent_id, kind, content, edited, created_at, updated_at";
+const PAGE_COLS: &str =
+    "id, title, icon, parent_id, kind, content, edited, created_at, updated_at, category_id, suggested_category_id";
 
 fn page_from_row(r: &Row) -> rusqlite::Result<Page> {
     Ok(Page {
@@ -182,6 +201,8 @@ fn page_from_row(r: &Row) -> rusqlite::Result<Page> {
         edited: r.get::<_, i64>(6)? != 0,
         created_at: r.get(7)?,
         updated_at: r.get(8)?,
+        category_id: r.get(9)?,
+        suggested_category_id: r.get(10)?,
     })
 }
 
@@ -208,16 +229,101 @@ pub struct PageSummary {
     pub icon: Option<String>,
     pub parent_id: Option<String>,
     pub updated_at: i64,
+    pub kind: String,
+    pub category_id: Option<String>,
+    pub suggested_category_id: Option<String>,
 }
 
-pub fn list_note_pages(conn: &Connection) -> Result<Vec<PageSummary>> {
+/// Note pages, plus recording pages that have or are waiting on a subject.
+pub fn list_pages(conn: &Connection) -> Result<Vec<PageSummary>> {
     let mut stmt = conn.prepare(
-        "SELECT id, title, icon, parent_id, updated_at FROM pages WHERE kind = 'note' ORDER BY title COLLATE NOCASE",
+        "SELECT id, title, icon, parent_id, updated_at, kind, category_id, suggested_category_id FROM pages
+         WHERE kind = 'note' OR category_id IS NOT NULL OR suggested_category_id IS NOT NULL
+         ORDER BY title COLLATE NOCASE",
     )?;
     let rows = stmt.query_map([], |r| {
-        Ok(PageSummary { id: r.get(0)?, title: r.get(1)?, icon: r.get(2)?, parent_id: r.get(3)?, updated_at: r.get(4)? })
+        Ok(PageSummary {
+            id: r.get(0)?,
+            title: r.get(1)?,
+            icon: r.get(2)?,
+            parent_id: r.get(3)?,
+            updated_at: r.get(4)?,
+            kind: r.get(5)?,
+            category_id: r.get(6)?,
+            suggested_category_id: r.get(7)?,
+        })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+// ---------------------------------------------------------------- categories
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Category {
+    pub id: String,
+    pub name: String,
+    pub position: i64,
+}
+
+pub fn list_categories(conn: &Connection) -> Result<Vec<Category>> {
+    let mut stmt = conn.prepare("SELECT id, name, position FROM categories ORDER BY position, name COLLATE NOCASE")?;
+    let rows = stmt.query_map([], |r| Ok(Category { id: r.get(0)?, name: r.get(1)?, position: r.get(2)? }))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn create_category(conn: &Connection, name: &str) -> Result<Category> {
+    let name = name.trim();
+    anyhow::ensure!(!name.is_empty(), "A subject needs a name.");
+    if let Some(c) = list_categories(conn)?.into_iter().find(|c| c.name.eq_ignore_ascii_case(name)) {
+        return Ok(c);
+    }
+    let id = new_id();
+    let position: i64 = conn.query_row("SELECT COALESCE(MAX(position), -1) + 1 FROM categories", [], |r| r.get(0))?;
+    conn.execute(
+        "INSERT INTO categories(id, name, position, created_at) VALUES (?1, ?2, ?3, ?4)",
+        params![id, name, position, now_ms()],
+    )?;
+    Ok(Category { id, name: name.to_string(), position })
+}
+
+pub fn rename_category(conn: &Connection, id: &str, name: &str) -> Result<()> {
+    let name = name.trim();
+    anyhow::ensure!(!name.is_empty(), "A subject needs a name.");
+    conn.execute("UPDATE categories SET name = ?2 WHERE id = ?1", params![id, name])
+        .map_err(|e| anyhow::anyhow!("could not rename the subject ({e}); is that name already used?"))?;
+    Ok(())
+}
+
+/// Pages in a deleted subject become unsorted; nothing else is deleted.
+pub fn delete_category(conn: &Connection, id: &str) -> Result<()> {
+    conn.execute("UPDATE pages SET category_id = NULL WHERE category_id = ?1", [id])?;
+    conn.execute("UPDATE pages SET suggested_category_id = NULL WHERE suggested_category_id = ?1", [id])?;
+    conn.execute("DELETE FROM categories WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+/// The user's choice. Also answers any pending suggestion.
+pub fn set_page_category(conn: &Connection, page_id: &str, category_id: Option<&str>) -> Result<()> {
+    conn.execute(
+        "UPDATE pages SET category_id = ?2, suggested_category_id = NULL WHERE id = ?1",
+        params![page_id, category_id],
+    )?;
+    Ok(())
+}
+
+pub fn dismiss_category_suggestion(conn: &Connection, page_id: &str) -> Result<()> {
+    conn.execute("UPDATE pages SET suggested_category_id = NULL WHERE id = ?1", [page_id])?;
+    Ok(())
+}
+
+/// Stores the AI's pick, only while the user has not chosen a subject.
+pub fn suggest_page_category(conn: &Connection, page_id: &str, category_id: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE pages SET suggested_category_id = ?2 WHERE id = ?1 AND category_id IS NULL",
+        params![page_id, category_id],
+    )?;
+    Ok(())
 }
 
 pub fn update_page_title(conn: &Connection, id: &str, title: &str) -> Result<()> {
@@ -755,6 +861,38 @@ mod tests {
         c.pragma_update(None, "foreign_keys", "ON").unwrap();
         migrate(&c).unwrap();
         c
+    }
+
+    #[test]
+    fn categories() {
+        let c = mem();
+        let maths = create_category(&c, " Maths ").unwrap();
+        assert_eq!(create_category(&c, "maths").unwrap().id, maths.id, "names are case-insensitive");
+        let physics = create_category(&c, "Physics").unwrap();
+        let page = create_page(&c, "Lecture 3", "recording", None).unwrap();
+        assert!(list_pages(&c).unwrap().is_empty(), "plain recording pages stay out of the page list");
+        suggest_page_category(&c, &page.id, &maths.id).unwrap();
+        assert_eq!(list_pages(&c).unwrap()[0].suggested_category_id.as_deref(), Some(maths.id.as_str()));
+        set_page_category(&c, &page.id, Some(&physics.id)).unwrap();
+        let p = get_page(&c, &page.id).unwrap();
+        assert_eq!(p.category_id.as_deref(), Some(physics.id.as_str()));
+        assert!(p.suggested_category_id.is_none());
+        suggest_page_category(&c, &page.id, &maths.id).unwrap();
+        assert!(get_page(&c, &page.id).unwrap().suggested_category_id.is_none(), "no suggestion once chosen");
+        delete_category(&c, &physics.id).unwrap();
+        assert!(get_page(&c, &page.id).unwrap().category_id.is_none());
+        assert_eq!(list_categories(&c).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn migrates_v1_library() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(SCHEMA_V1).unwrap();
+        c.pragma_update(None, "user_version", 1).unwrap();
+        c.execute("INSERT INTO pages(id, title, created_at, updated_at) VALUES ('p', 'Old', 0, 0)", []).unwrap();
+        migrate(&c).unwrap();
+        assert!(get_page(&c, "p").unwrap().category_id.is_none());
+        migrate(&c).unwrap();
     }
 
     #[test]

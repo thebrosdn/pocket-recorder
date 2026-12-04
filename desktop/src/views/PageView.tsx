@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { FolderOpen, MoreHorizontal, RefreshCw, Trash2 } from "lucide-react";
+import { FolderOpen, MoreHorizontal, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 import { api, errorText, PageBundle, Recipe } from "../api";
 import { useApp } from "../App";
 import { dateTime, duration } from "../format";
@@ -16,7 +16,8 @@ import { Flashcards, Questions } from "../components/Practice";
 type Tab = "notes" | "transcript";
 
 export default function PageView({ pageId }: { pageId: string }) {
-  const { jobTick, lastJob, refresh, go, toast } = useApp();
+  const { jobTick, lastJob, refresh, go, toast, categories } = useApp();
+  const [suggesting, setSuggesting] = useState(false);
   const [b, setB] = useState<PageBundle | null>(null);
   const [tab, setTab] = useState<Tab>("notes");
   const [recipes, setRecipes] = useState<Recipe[]>([]);
@@ -64,6 +65,7 @@ export default function PageView({ pageId }: { pageId: string }) {
   const cards = b.questions.filter((q) => q.kind === "flashcard");
   const seed = rec ? notesToMarkdown(rec.notesJson) : null;
   const waitingForNotes = rec && !rec.notesJson && !page.content;
+  const suggested = categories.find((c) => c.id === page.suggestedCategoryId);
 
   async function act(p: Promise<unknown>, done?: string) {
     setMenu(false);
@@ -82,6 +84,34 @@ export default function PageView({ pageId }: { pageId: string }) {
     if (page.edited && !(await ask("You have edited these notes. Replace them with freshly generated notes?", { title: "Regenerate notes", kind: "warning" })))
       return;
     act(api.regenerate(rec.id, recipe, true), "Writing new notes...");
+  }
+
+  async function pickSubject(value: string) {
+    if (value === "__new") {
+      const name = window.prompt("Name of the new subject");
+      if (!name?.trim()) return;
+      try {
+        const c = await api.createCategory(name.trim());
+        act(api.setPageCategory(page.id, c.id));
+      } catch (e) {
+        toast(errorText(e), "error");
+      }
+      return;
+    }
+    act(api.setPageCategory(page.id, value || null));
+  }
+
+  async function suggest() {
+    setSuggesting(true);
+    try {
+      const id = await api.suggestPageCategory(page.id);
+      if (!id) toast("None of your subjects seems to fit this page.", "info");
+      await load();
+      refresh();
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+    setSuggesting(false);
   }
 
   async function remove() {
@@ -166,6 +196,43 @@ export default function PageView({ pageId }: { pageId: string }) {
           )}
         </div>
       </div>
+
+      {/* Subject */}
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-stone-500">
+        <span>Subject</span>
+        <select
+          value={page.categoryId ?? ""}
+          onChange={(e) => pickSubject(e.target.value)}
+          className="rounded-md border border-stone-200 bg-white px-2 py-1 text-sm text-stone-700"
+        >
+          <option value="">None</option>
+          {categories.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+          <option value="__new">New subject...</option>
+        </select>
+        {!page.categoryId && !page.suggestedCategoryId && categories.length > 0 && (
+          <button className="btn" onClick={suggest} disabled={suggesting || (rec != null && !rec.notesJson)}>
+            <Sparkles size={14} /> {suggesting ? "Thinking..." : "Suggest"}
+          </button>
+        )}
+      </div>
+      {!page.categoryId && suggested && (
+        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <Sparkles size={16} className="text-amber-500" />
+          <span className="flex-1">
+            This looks like <b>{suggested.name}</b>. File it there?
+          </span>
+          <button className="btn btn-primary" onClick={() => act(api.setPageCategory(page.id, suggested.id), `Filed under ${suggested.name}.`)}>
+            Yes, {suggested.name}
+          </button>
+          <button className="btn" onClick={() => act(api.dismissCategorySuggestion(page.id))}>
+            No
+          </button>
+        </div>
+      )}
 
       {live?.status === "error" && (
         <div className="mt-4 flex items-center justify-between gap-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">

@@ -263,9 +263,70 @@ impl Worker {
                 questions,
             },
         )?;
+        if let Err(e) = suggest_category(&conn, &provider, &rec.page_id, &notes) {
+            log::warn!("subject suggestion for {id}: {e:#}");
+        }
         db::set_status(&conn, id, "ready", 100, None)?;
         self.emit(id, "ready", 100, None);
         Ok(())
+    }
+}
+
+
+/// Suggests one of the user's subjects for a page that has none yet.
+/// Returns the suggested subject's id.
+fn suggest_category(conn: &rusqlite::Connection, provider: &Provider, page_id: &str, notes: &Notes) -> Result<Option<String>> {
+    let page = db::get_page(conn, page_id)?;
+    let categories = db::list_categories(conn)?;
+    if page.category_id.is_some() || categories.is_empty() {
+        return Ok(None);
+    }
+    let names: Vec<String> = categories.iter().map(|c| c.name.clone()).collect();
+    let mut input = format!("Title: {}\nSummary: {}\nTags: {}\n", notes.title, notes.summary, notes.tags.join(", "));
+    for t in notes.key_terms.iter().take(15) {
+        input.push_str(&format!("Term: {}\n", t.term));
+    }
+    let v = provider.complete_json(Tier::Fast, &recipes::category_system(&names), &input, &recipes::category_schema(&names))?;
+    let pick = v["subject"].as_str().unwrap_or("none");
+    let Some(c) = categories.iter().find(|c| c.name == pick) else { return Ok(None) };
+    db::suggest_page_category(conn, page_id, &c.id)?;
+    log::info!("suggested subject {} for page {page_id}", c.name);
+    Ok(Some(c.id.clone()))
+}
+
+/// On demand, for a page made before its subject existed. Uses the generated
+/// notes, or the page's own text for a plain note page.
+pub fn suggest_category_for_page(lib: &Library, page_id: &str) -> Result<Option<String>> {
+    let conn = lib.connect()?;
+    let notes = match db::recording_for_page(&conn, page_id)?.and_then(|r| r.notes_json) {
+        Some(j) => serde_json::from_str::<Notes>(&j)?,
+        None => {
+            let page = db::get_page(&conn, page_id)?;
+            let mut text = String::new();
+            if let Some(doc) = page.content.as_deref().and_then(|c| serde_json::from_str::<serde_json::Value>(c).ok()) {
+                collect_text(&doc, &mut text);
+            }
+            let text: String = text.chars().take(4000).collect();
+            anyhow::ensure!(!text.trim().is_empty() || !page.title.is_empty(), "This page is empty, so there is nothing to sort.");
+            Notes { title: page.title, summary: text, ..Default::default() }
+        }
+    };
+    let provider = Provider::from_settings(&conn, lib.root().join("llm-work"))?;
+    suggest_category(&conn, &provider, page_id, &notes)
+}
+
+/// The "text" strings of a BlockNote document, in order.
+fn collect_text(v: &serde_json::Value, out: &mut String) {
+    match v {
+        serde_json::Value::Object(m) => {
+            if let Some(serde_json::Value::String(t)) = m.get("text") {
+                out.push_str(t);
+                out.push(' ');
+            }
+            m.values().for_each(|x| collect_text(x, out));
+        }
+        serde_json::Value::Array(a) => a.iter().for_each(|x| collect_text(x, out)),
+        _ => {}
     }
 }
 

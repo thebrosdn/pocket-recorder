@@ -462,6 +462,11 @@ fn init_logging(root: &std::path::Path) {
     log::info!("PocketRecorder {} starting", env!("CARGO_PKG_VERSION"));
 }
 
+#[tauri::command]
+fn log_frontend_error(message: String) {
+    log::error!("frontend: {message}");
+}
+
 pub fn run() {
     quiet_drive_errors();
     tauri::Builder::default()
@@ -517,6 +522,7 @@ pub fn run() {
             install_model_file,
             check_llm,
             find_claude_code,
+            log_frontend_error,
         ])
         .run(tauri::generate_context!())
         .expect("error while running PocketRecorder Desktop");

@@ -66,7 +66,8 @@ impl Worker {
             stop: Arc::new(AtomicBool::new(false)),
         };
         let handle = WorkerHandle { wake: w.wake.clone(), stop: w.stop.clone() };
-        std::thread::Builder::new().name("pocketrec-worker".into()).spawn(move || w.run())?;
+        // whisper.cpp keeps large buffers on the stack; the 2 MB default is tight.
+        std::thread::Builder::new().name("pocketrec-worker".into()).stack_size(64 * 1024 * 1024).spawn(move || w.run())?;
         Ok(handle)
     }
 

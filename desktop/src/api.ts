@@ -195,6 +195,7 @@ export const api = {
   listModels: () => invoke<ModelStatus[]>("list_models"),
   downloadModel: (id: string) => invoke<void>("download_model", { id }),
   installModelFile: (id: string, path: string) => invoke<void>("install_model_file", { id, path }),
+  logError: (message: string) => invoke<void>("log_frontend_error", { message }),
   checkLlm: () => invoke<ProviderCheck>("check_llm"),
   findClaudeCode: () => invoke<string | null>("find_claude_code"),
 };

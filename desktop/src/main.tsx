@@ -6,6 +6,9 @@ import "./styles.css";
 import App from "./App";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { api } from "./api";
+import { applyTheme, storedTheme } from "./theme";
+
+applyTheme(storedTheme());
 
 window.addEventListener("error", (e) => api.logError(`window error: ${e.error?.stack ?? e.message}`).catch(() => {}));
 window.addEventListener("unhandledrejection", (e) =>

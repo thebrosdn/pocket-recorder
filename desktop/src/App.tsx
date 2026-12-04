@@ -5,6 +5,7 @@ import { MantineProvider } from "@mantine/core";
 import { api, AppInfo, CardInfo, Category, UpdateInfo, DownloadEvent, errorText, ImportOutcome, JobEvent, ModelStatus, PageSummary, Recording, Settings } from "./api";
 import Sidebar from "./components/Sidebar";
 import Toasts, { Toast } from "./components/Toasts";
+import { applyTheme, isDarkTheme, onSystemThemeChange } from "./theme";
 import Inbox from "./views/Inbox";
 import PageView from "./views/PageView";
 import TasksView from "./views/TasksView";
@@ -136,6 +137,17 @@ export default function App() {
     api.scanCards().then(setCards).catch(() => {});
   }, [refresh, refreshSettings, refreshModels]);
 
+  // Theme: the saved setting wins over the copy remembered in the browser.
+  const theme = settings["ui.theme"] ?? null;
+  const [, setThemeTick] = useState(0);
+  useEffect(() => {
+    if (theme) applyTheme(theme);
+    return onSystemThemeChange(() => {
+      applyTheme(theme ?? "system");
+      setThemeTick((t) => t + 1);
+    });
+  }, [theme]);
+
   // Quiet update check shortly after start; failures (offline) stay silent.
   useEffect(() => {
     const t = setTimeout(() => {
@@ -250,7 +262,7 @@ export default function App() {
   );
 
   return (
-    <MantineProvider>
+    <MantineProvider forceColorScheme={isDarkTheme(theme ?? "system") ? "dark" : "light"}>
       <Ctx.Provider value={value}>
         <div className="flex h-full text-[14px]">
           <Sidebar />

@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { CheckCircle2, Download, FolderOpen, RefreshCw, Trash2, X, XCircle } from "lucide-react";
 import { api, errorText, OllamaSetupEvent, OllamaStatus, ProviderCheck, UpdateProgress } from "../api";
 import { useApp } from "../App";
+import { applyTheme, storedTheme, THEMES } from "../theme";
 
 const LANGUAGES: [string, string][] = [
   ["auto", "Detect automatically"],
@@ -95,6 +96,32 @@ export default function SettingsView() {
   return (
     <div className="mx-auto max-w-3xl px-14 py-12">
       <h1 className="text-3xl font-bold text-stone-900">Settings</h1>
+
+      <Group title="Appearance">
+        <div className="flex flex-wrap gap-3">
+          {THEMES.map((t) => {
+            const active = (settings["ui.theme"] ?? storedTheme()) === t.id;
+            return (
+              <button
+                key={t.id}
+                onClick={() => {
+                  applyTheme(t.id);
+                  setSetting("ui.theme", t.id);
+                }}
+                className={`flex w-28 flex-col items-center gap-2 rounded-lg border p-2 text-sm ${
+                  active ? "border-stone-900 text-stone-900" : "border-stone-200 text-stone-600 hover:border-stone-400"
+                }`}
+              >
+                <span className="flex h-12 w-full overflow-hidden rounded-md border border-stone-200">
+                  <span className="flex-1" style={{ background: t.swatch[0] }} />
+                  <span className="w-1/3" style={{ background: t.swatch[1] }} />
+                </span>
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+      </Group>
 
       <Group title="Transcription" note="Runs on this PC with whisper.cpp. Audio never leaves your computer.">
         <div className="space-y-2">

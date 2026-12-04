@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useCreateBlockNote } from "@blocknote/react";
 import { BlockNoteView } from "@blocknote/mantine";
+import { isDarkTheme, storedTheme } from "../theme";
 import { api } from "../api";
 
 /**
@@ -61,7 +62,7 @@ export default function NotesEditor({
 
   return (
     <div className="notes-editor" onClickCapture={onClickCapture}>
-      <BlockNoteView editor={editor} theme="light" onChange={onChange} />
+      <BlockNoteView editor={editor} theme={isDarkTheme(storedTheme()) ? "dark" : "light"} onChange={onChange} />
     </div>
   );
 }

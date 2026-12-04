@@ -368,6 +368,14 @@ fn download_model(app: AppHandle, state: State<'_, AppState>, id: String) -> Res
     Ok(())
 }
 
+/// Installs a model file the user downloaded themselves (e.g. in a browser).
+#[tauri::command(async)]
+fn install_model_file(state: State<'_, AppState>, id: String, path: String) -> Res<()> {
+    models::install_from_file(&state.lib, &id, Path::new(&path)).map_err(errs)?;
+    state.worker.kick();
+    Ok(())
+}
+
 #[tauri::command(async)]
 fn check_llm(state: State<'_, AppState>) -> Res<ProviderCheck> {
     let conn = state.lib.connect().map_err(errs)?;
@@ -483,6 +491,7 @@ pub fn run() {
             wifi_import,
             list_models,
             download_model,
+            install_model_file,
             check_llm,
             find_claude_code,
         ])

@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { MantineProvider } from "@mantine/core";
-import { api, AppInfo, CardInfo, errorText, ImportOutcome, JobEvent, ModelStatus, PageSummary, Recording, Settings } from "./api";
+import { api, AppInfo, CardInfo, DownloadEvent, errorText, ImportOutcome, JobEvent, ModelStatus, PageSummary, Recording, Settings } from "./api";
 import Sidebar from "./components/Sidebar";
 import Toasts, { Toast } from "./components/Toasts";
 import Inbox from "./views/Inbox";
@@ -28,9 +28,18 @@ interface AppCtx {
   toast: (text: string, kind?: Toast["kind"]) => void;
   importFiles: (paths: string[]) => Promise<void>;
   reportImport: (out: ImportOutcome[]) => void;
+  /** Model downloads in progress or failed, by model id. */
+  downloads: Record<string, ModelDownload>;
+  startDownload: (id: string) => void;
   /** Bumped whenever a job event arrives, so open pages can reload. */
   jobTick: number;
   lastJob: JobEvent | null;
+}
+
+export interface ModelDownload {
+  got: number;
+  total: number;
+  error: string | null;
 }
 
 const Ctx = createContext<AppCtx | null>(null);
@@ -48,6 +57,7 @@ export default function App() {
   const [jobTick, setJobTick] = useState(0);
   const [lastJob, setLastJob] = useState<JobEvent | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [downloads, setDownloads] = useState<Record<string, ModelDownload>>({});
   const toastId = useRef(0);
 
   const toast = useCallback((text: string, kind: Toast["kind"] = "info") => {
@@ -76,6 +86,15 @@ export default function App() {
       setSettings((s) => ({ ...s, [key]: value }));
     },
     [],
+  );
+
+  const startDownload = useCallback(
+    (id: string) => {
+      const m = models.find((x) => x.id === id);
+      setDownloads((d) => ({ ...d, [id]: { got: 0, total: (m?.sizeMb ?? 0) * 1e6, error: null } }));
+      api.downloadModel(id).catch((e) => setDownloads((d) => ({ ...d, [id]: { got: 0, total: 0, error: errorText(e) } })));
+    },
+    [models],
   );
 
   const reportImport = useCallback(
@@ -125,6 +144,23 @@ export default function App() {
         }
       }),
       listen("library-changed", () => refresh()),
+      // Listened to here, not in Settings, so leaving Settings mid-download
+      // never loses the result.
+      listen<DownloadEvent>("model-download", (e) => {
+        const d = e.payload;
+        if (d.done && !d.error) {
+          setDownloads((x) => {
+            const n = { ...x };
+            delete n[d.id];
+            return n;
+          });
+          toast("Speech model ready. Queued recordings will start now.", "success");
+          refreshModels();
+        } else {
+          setDownloads((x) => ({ ...x, [d.id]: { got: d.got, total: d.total, error: d.error } }));
+          if (d.error) refreshModels();
+        }
+      }),
       listen<CardInfo>("card-detected", (e) => {
         const c = e.payload;
         api.scanCards().then(setCards).catch(() => {});
@@ -139,7 +175,7 @@ export default function App() {
     return () => {
       subs.forEach((p) => p.then((un) => un()));
     };
-  }, [refresh, toast]);
+  }, [refresh, refreshModels, toast]);
 
   // Drop audio files anywhere on the window.
   useEffect(() => {
@@ -175,8 +211,10 @@ export default function App() {
       reportImport,
       jobTick,
       lastJob,
+      downloads,
+      startDownload,
     }),
-    [route, recordings, pages, settings, info, models, cards, refresh, refreshSettings, refreshModels, setSetting, toast, importFiles, reportImport, jobTick, lastJob],
+    [downloads, startDownload, route, recordings, pages, settings, info, models, cards, refresh, refreshSettings, refreshModels, setSetting, toast, importFiles, reportImport, jobTick, lastJob],
   );
 
   return (

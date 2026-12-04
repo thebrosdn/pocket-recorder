@@ -92,6 +92,14 @@ export interface Recipe {
   description: string;
 }
 
+export interface DownloadEvent {
+  id: string;
+  got: number;
+  total: number;
+  done: boolean;
+  error: string | null;
+}
+
 export interface ModelStatus {
   id: string;
   label: string;
@@ -186,6 +194,7 @@ export const api = {
 
   listModels: () => invoke<ModelStatus[]>("list_models"),
   downloadModel: (id: string) => invoke<void>("download_model", { id }),
+  installModelFile: (id: string, path: string) => invoke<void>("install_model_file", { id, path }),
   checkLlm: () => invoke<ProviderCheck>("check_llm"),
   findClaudeCode: () => invoke<string | null>("find_claude_code"),
 };

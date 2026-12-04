@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { CheckCircle2, Download, FolderOpen, XCircle } from "lucide-react";
 import { api, errorText, ProviderCheck } from "../api";
@@ -20,14 +20,8 @@ const LANGUAGES: [string, string][] = [
   ["ar", "Arabic"],
 ];
 
-interface Download {
-  got: number;
-  total: number;
-}
-
 export default function SettingsView() {
-  const { settings, setSetting, models, refreshModels, info, toast } = useApp();
-  const [downloads, setDownloads] = useState<Record<string, Download>>({});
+  const { settings, setSetting, models, refreshModels, info, toast, downloads, startDownload } = useApp();
   const [check, setCheck] = useState<ProviderCheck | null>(null);
   const [checking, setChecking] = useState(false);
   const [claudePath, setClaudePath] = useState<string | null | undefined>(undefined);
@@ -40,26 +34,22 @@ export default function SettingsView() {
     api.findClaudeCode().then(setClaudePath);
   }, [settings["claudeCode.path"]]);
 
+  // Pick up model files that finished while this page was closed.
   useEffect(() => {
-    const un = listen<{ id: string; got: number; total: number; done: boolean; error: string | null }>("model-download", (e) => {
-      const d = e.payload;
-      if (d.done) {
-        setDownloads((x) => {
-          const n = { ...x };
-          delete n[d.id];
-          return n;
-        });
-        if (d.error) toast(`Download failed: ${d.error}`, "error");
-        else toast("Speech model ready. Queued recordings will start now.", "success");
-        refreshModels();
-      } else {
-        setDownloads((x) => ({ ...x, [d.id]: { got: d.got, total: d.total } }));
-      }
-    });
-    return () => {
-      un.then((f) => f());
-    };
-  }, [refreshModels, toast]);
+    refreshModels();
+  }, [refreshModels]);
+
+  async function useLocalFile(id: string) {
+    const picked = await open({ multiple: false, filters: [{ name: "Whisper model", extensions: ["bin"] }] });
+    if (!picked || Array.isArray(picked)) return;
+    try {
+      await api.installModelFile(id, picked);
+      toast("Speech model installed.", "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+    refreshModels();
+  }
 
   async function runCheck() {
     setChecking(true);
@@ -86,8 +76,8 @@ export default function SettingsView() {
           {models.map((m) => {
             const dl = downloads[m.id];
             return (
+              <div key={m.id}>
               <label
-                key={m.id}
                 className={`flex items-center gap-3 rounded-lg border px-3 py-2 ${modelId === m.id ? "border-stone-900" : "border-stone-200"}`}
               >
                 <input type="radio" name="model" checked={modelId === m.id} onChange={() => setSetting("whisper.model", m.id)} />
@@ -99,23 +89,39 @@ export default function SettingsView() {
                 </div>
                 {m.installed ? (
                   <span className="text-xs text-emerald-700">Installed</span>
-                ) : dl ? (
-                  <span className="w-28 text-right text-xs tabular-nums text-stone-500">
-                    {Math.round((dl.got / Math.max(dl.total, 1)) * 100)}% of {Math.round(dl.total / 1048576)} MB
+                ) : dl && !dl.error ? (
+                  <span className="w-32 text-right text-xs tabular-nums text-stone-500">
+                    {Math.min(100, Math.round((dl.got / Math.max(dl.total, 1)) * 100))}% of {Math.round(dl.total / 1e6)} MB
                   </span>
                 ) : (
                   <button
                     className="btn"
                     onClick={(e) => {
                       e.preventDefault();
-                      setDownloads((x) => ({ ...x, [m.id]: { got: 0, total: m.sizeMb * 1048576 } }));
-                      api.downloadModel(m.id);
+                      startDownload(m.id);
                     }}
                   >
-                    <Download size={14} /> Download
+                    <Download size={14} /> {dl?.error ? "Try again" : "Download"}
                   </button>
                 )}
               </label>
+              {dl?.error && !m.installed && (
+                <div className="-mt-1 rounded-b-lg border border-t-0 border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                  <div>Download failed: {dl.error}</div>
+                  <div className="mt-1 text-stone-700">
+                    Or download{" "}
+                    <a className="underline" href={modelUrl(m.file)} target="_blank" rel="noreferrer">
+                      {m.file}
+                    </a>{" "}
+                    in your browser, then{" "}
+                    <button className="font-medium underline" onClick={() => useLocalFile(m.id)}>
+                      choose the downloaded file
+                    </button>
+                    .
+                  </div>
+                </div>
+              )}
+              </div>
             );
           })}
         </div>
@@ -269,6 +275,10 @@ export default function SettingsView() {
       </Group>
     </div>
   );
+}
+
+function modelUrl(file: string) {
+  return `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${file}`;
 }
 
 function Group({ title, note, children }: { title: string; note?: string; children: React.ReactNode }) {

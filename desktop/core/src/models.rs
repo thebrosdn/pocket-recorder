@@ -1,7 +1,7 @@
 //! Whisper model files (ggml format) and downloading them from Hugging Face.
 
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{bail, Result};
@@ -71,11 +71,61 @@ pub struct ModelStatus {
 pub fn list(lib: &Library) -> Vec<ModelStatus> {
     MODELS
         .iter()
-        .map(|m| ModelStatus { spec: *m, installed: lib.models_dir().join(m.file).exists() })
+        .map(|m| {
+            let dest = lib.models_dir().join(m.file);
+            if !is_installed(&dest) {
+                recover(&dest);
+            }
+            ModelStatus { spec: *m, installed: is_installed(&dest) }
+        })
         .collect()
 }
 
-fn url(file: &str) -> String {
+/// A model file counts as installed when it exists and is not trivially small.
+pub fn is_installed(path: &Path) -> bool {
+    std::fs::metadata(path).map(|m| m.is_file() && m.len() > 1024 * 1024).unwrap_or(false)
+}
+
+fn part_path(dest: &Path) -> PathBuf {
+    dest.with_extension("bin.part")
+}
+fn size_path(dest: &Path) -> PathBuf {
+    dest.with_extension("bin.size")
+}
+
+/// A download that finished but could not be renamed into place (Windows
+/// Defender often holds a fresh file open for a moment) is finished here.
+fn recover(dest: &Path) {
+    let part = part_path(dest);
+    let expected = std::fs::read_to_string(size_path(dest)).ok().and_then(|s| s.trim().parse::<u64>().ok());
+    let actual = std::fs::metadata(&part).map(|m| m.len()).ok();
+    if let (Some(e), Some(a)) = (expected, actual) {
+        if e == a && finalize(&part, dest).is_ok() {
+            let _ = std::fs::remove_file(size_path(dest));
+        }
+    }
+}
+
+/// Moves the finished download into place. Retries for up to 30 s while
+/// another process (antivirus, indexer) has the file open, then falls back
+/// to copying it.
+fn finalize(part: &Path, dest: &Path) -> Result<()> {
+    let mut last_err = None;
+    for _ in 0..60 {
+        match std::fs::rename(part, dest) {
+            Ok(()) => return Ok(()),
+            Err(e) => last_err = Some(e),
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    std::fs::copy(part, dest).map_err(|e| {
+        anyhow::anyhow!("could not move the model into place ({}; then {e})", last_err.map(|e| e.to_string()).unwrap_or_default())
+    })?;
+    let _ = std::fs::remove_file(part);
+    Ok(())
+}
+
+pub fn url(file: &str) -> String {
     format!("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{file}")
 }
 
@@ -84,17 +134,27 @@ fn url(file: &str) -> String {
 pub fn download(lib: &Library, id: &str, mut progress: impl FnMut(u64, u64)) -> Result<PathBuf> {
     let Some(m) = spec(id) else { bail!("unknown model {id}") };
     let dest = lib.models_dir().join(m.file);
-    if dest.exists() {
+    std::fs::create_dir_all(lib.models_dir())?;
+    if is_installed(&dest) {
+        return Ok(dest);
+    }
+    recover(&dest);
+    if is_installed(&dest) {
         return Ok(dest);
     }
     let client = reqwest::blocking::Client::builder()
+        .user_agent(concat!("PocketRecorder/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(20))
-        .timeout(Duration::from_secs(60 * 60))
+        .timeout(Duration::from_secs(2 * 60 * 60))
         .build()?;
     let mut resp = client.get(url(m.file)).send()?.error_for_status()?;
-    let total = resp.content_length().unwrap_or(m.size_mb as u64 * 1024 * 1024);
-    let tmp = dest.with_extension("part");
-    let mut file = std::fs::File::create(&tmp)?;
+    let length = resp.content_length();
+    let total = length.unwrap_or(m.size_mb as u64 * 1_000_000);
+    let part = part_path(&dest);
+    if let Some(len) = length {
+        std::fs::write(size_path(&dest), len.to_string())?;
+    }
+    let mut file = std::fs::File::create(&part)?;
     let mut buf = vec![0u8; 256 * 1024];
     let mut got = 0u64;
     let mut last = 0u64;
@@ -106,17 +166,69 @@ pub fn download(lib: &Library, id: &str, mut progress: impl FnMut(u64, u64)) -> 
         file.write_all(&buf[..n])?;
         got += n as u64;
         if got - last > 2 * 1024 * 1024 {
-            progress(got, total);
+            progress(got, total.max(got));
             last = got;
         }
     }
     file.sync_all()?;
     drop(file);
-    if resp.content_length().is_some_and(|len| len != got) {
-        let _ = std::fs::remove_file(&tmp);
-        bail!("download incomplete ({got} of {total} bytes)");
+    if length.is_some_and(|len| len != got) || got < 1024 * 1024 {
+        let _ = std::fs::remove_file(&part);
+        bail!("download incomplete ({got} of {total} bytes); try again");
     }
-    std::fs::rename(&tmp, &dest)?;
+    finalize(&part, &dest)?;
+    let _ = std::fs::remove_file(size_path(&dest));
     progress(got, got);
     Ok(dest)
+}
+
+/// Uses a model file the user already has (for example downloaded in a browser).
+pub fn install_from_file(lib: &Library, id: &str, src: &Path) -> Result<PathBuf> {
+    let Some(m) = spec(id) else { bail!("unknown model {id}") };
+    let mut head = [0u8; 4];
+    std::fs::File::open(src)?.read_exact(&mut head)?;
+    // ggml model files start with the magic 0x67676d6c ("ggml") in little-endian.
+    if u32::from_le_bytes(head) != 0x6767_6d6c {
+        bail!("that file is not a whisper.cpp (ggml) model");
+    }
+    let dest = lib.models_dir().join(m.file);
+    std::fs::create_dir_all(lib.models_dir())?;
+    let part = part_path(&dest);
+    std::fs::copy(src, &part)?;
+    finalize(&part, &dest)?;
+    Ok(dest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recovers_finished_part_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::open(dir.path()).unwrap();
+        let dest = lib.models_dir().join(MODELS[0].file);
+        let data = vec![7u8; 2 * 1024 * 1024];
+        std::fs::write(part_path(&dest), &data).unwrap();
+        std::fs::write(size_path(&dest), (data.len() + 1).to_string()).unwrap();
+        assert!(!list(&lib)[0].installed, "size mismatch must not install");
+        std::fs::write(size_path(&dest), data.len().to_string()).unwrap();
+        assert!(list(&lib)[0].installed);
+        assert!(!part_path(&dest).exists());
+    }
+
+    #[test]
+    fn install_from_file_checks_magic() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::open(dir.path().join("lib")).unwrap();
+        let bad = dir.path().join("bad.bin");
+        std::fs::write(&bad, b"<html>").unwrap();
+        assert!(install_from_file(&lib, "base", &bad).is_err());
+        let good = dir.path().join("good.bin");
+        let mut bytes = 0x6767_6d6cu32.to_le_bytes().to_vec();
+        bytes.resize(2 * 1024 * 1024, 0);
+        std::fs::write(&good, bytes).unwrap();
+        install_from_file(&lib, "base", &good).unwrap();
+        assert!(list(&lib).iter().any(|m| m.spec.id == "base" && m.installed));
+    }
 }

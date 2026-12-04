@@ -120,7 +120,7 @@ impl Worker {
         let rec = db::get_recording(&conn, id)?;
         let model_id = db::get_setting(&conn, "whisper.model")?.unwrap_or_else(|| models::DEFAULT_MODEL.into());
         let model = models::model_path(&self.lib, &model_id).context("unknown Whisper model")?;
-        if !model.exists() {
+        if !models::is_installed(&model) {
             bail!("The Whisper model is not downloaded yet. Open Settings and download it, then press Retry.");
         }
         let language = db::get_setting(&conn, "whisper.language")?.filter(|l| !l.is_empty() && l != "auto");

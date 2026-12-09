@@ -13,6 +13,7 @@ use pocketrec_core::llm::{self, Provider, ProviderCheck};
 use pocketrec_core::models::{self, ModelStatus};
 use pocketrec_core::ollama;
 use pocketrec_core::recipes::{self, Recipe};
+use pocketrec_core::sync::{self, SyncReport, SyncStatus};
 use pocketrec_core::{transcribe, Library};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -173,7 +174,13 @@ fn open_page(state: State<'_, AppState>, page_id: String) -> Res<PageBundle> {
         Some(r) => db::list_segments(&conn, &r.id).map_err(errs)?,
         None => vec![],
     };
-    let audio_path = recording.as_ref().map(|r| state.lib.resolve(&r.file_path).to_string_lossy().into_owned());
+    // A recording synced from another PC may have no audio here (it expires
+    // on the server after 30 days).
+    let audio_path = recording
+        .as_ref()
+        .map(|r| state.lib.resolve(&r.file_path))
+        .filter(|p| p.exists())
+        .map(|p| p.to_string_lossy().into_owned());
     Ok(PageBundle {
         tasks: db::list_tasks_for_page(&conn, &page_id).map_err(errs)?,
         questions: db::list_questions_for_page(&conn, &page_id).map_err(errs)?,
@@ -584,7 +591,83 @@ fn find_claude_code(state: State<'_, AppState>) -> Res<Option<String>> {
     Ok(llm::find_claude(configured.as_deref()).map(|p| p.to_string_lossy().into_owned()))
 }
 
+// ---------------------------------------------------------------- sync
+
+#[tauri::command(async)]
+fn sync_status(state: State<'_, AppState>) -> Res<SyncStatus> {
+    let conn = state.lib.connect().map_err(errs)?;
+    sync::status(&conn).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn sync_login(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    email: String,
+    password: String,
+    code: Option<String>,
+    signup: bool,
+) -> Res<SyncStatus> {
+    let s = sync::login(&state.lib, &url, &email, &password, code.as_deref(), signup).map_err(errs)?;
+    // First sync right away rather than at the next tick.
+    let lib = state.lib.clone();
+    std::thread::spawn(move || run_sync(&app, &lib));
+    Ok(s)
+}
+
+#[tauri::command(async)]
+fn sync_logout(state: State<'_, AppState>) -> Res<SyncStatus> {
+    sync::logout(&state.lib).map_err(errs)
+}
+
+#[tauri::command(async)]
+fn sync_now(app: AppHandle, state: State<'_, AppState>) -> Res<Option<SyncReport>> {
+    run_sync(&app, &state.lib)
+}
+
+/// One sync, telling the window what changed.
+fn run_sync(app: &AppHandle, lib: &Library) -> Res<Option<SyncReport>> {
+    let emit_status = || {
+        if let Ok(s) = lib.connect().and_then(|c| sync::status(&c)) {
+            let _ = app.emit("sync-status", s);
+        }
+    };
+    emit_status();
+    let r = sync::sync_once(lib);
+    emit_status();
+    match r {
+        Ok(Some(report)) => {
+            if report.pulled > 0 || report.conflicts > 0 || report.audio_down > 0 {
+                let _ = app.emit("library-changed", ());
+                let _ = app.emit("sync-pulled", report.changed_pages.clone());
+            }
+            Ok(Some(report))
+        }
+        Ok(None) => Ok(None),
+        Err(e) => {
+            log::warn!("sync failed: {e:#}");
+            Err(errs(e))
+        }
+    }
+}
+
+/// Syncs every 30 seconds while signed in.
+fn spawn_sync_loop(app: AppHandle, lib: Library) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(3));
+        loop {
+            let signed_in = lib.connect().map(|c| sync::is_signed_in(&c)).unwrap_or(false);
+            if signed_in {
+                let _ = run_sync(&app, &lib);
+            }
+            std::thread::sleep(Duration::from_secs(30));
+        }
+    });
+}
+
 // ---------------------------------------------------------------- card watcher
+
 
 /// Watches for the recorder's card. Emits "card-detected" once per insertion
 /// and imports automatically unless turned off in Settings.
@@ -679,6 +762,7 @@ pub fn run() {
             });
             let worker = Worker::spawn(lib.clone(), notify)?;
             spawn_card_watcher(app.handle().clone(), lib.clone(), worker.clone());
+            spawn_sync_loop(app.handle().clone(), lib.clone());
             app.manage(AppState { lib, worker, cancels: Default::default() });
             Ok(())
         })
@@ -733,6 +817,10 @@ pub fn run() {
             log_frontend_error,
             check_update,
             install_update,
+            sync_status,
+            sync_login,
+            sync_logout,
+            sync_now,
         ])
         .run(tauri::generate_context!())
         .expect("error while running PocketRecorder Desktop");

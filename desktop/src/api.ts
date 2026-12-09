@@ -76,6 +76,24 @@ export interface UpdateProgress {
   total: number | null;
 }
 
+export interface SyncStatus {
+  signedIn: boolean;
+  email: string | null;
+  url: string | null;
+  lastAt: number | null;
+  lastError: string | null;
+  running: boolean;
+}
+
+export interface SyncReport {
+  pulled: number;
+  pushed: number;
+  conflicts: number;
+  audioUp: number;
+  audioDown: number;
+  changedPages: string[];
+}
+
 export interface Category {
   id: string;
   name: string;
@@ -247,6 +265,11 @@ export const api = {
   cancelOllamaSetup: () => invoke<void>("cancel_ollama_setup"),
   checkUpdate: () => invoke<UpdateInfo | null>("check_update"),
   installUpdate: () => invoke<void>("install_update"),
+  syncStatus: () => invoke<SyncStatus>("sync_status"),
+  syncLogin: (url: string, email: string, password: string, code: string | null, signup: boolean) =>
+    invoke<SyncStatus>("sync_login", { url, email, password, code, signup }),
+  syncLogout: () => invoke<SyncStatus>("sync_logout"),
+  syncNow: () => invoke<SyncReport | null>("sync_now"),
   logError: (message: string) => invoke<void>("log_frontend_error", { message }),
   checkLlm: () => invoke<ProviderCheck>("check_llm"),
   findClaudeCode: () => invoke<string | null>("find_claude_code"),

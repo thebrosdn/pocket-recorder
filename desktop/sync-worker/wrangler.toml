@@ -1,0 +1,14 @@
+# PocketRecorder sync: accounts plus each account's notes, stored in R2.
+# Deploy: npx wrangler r2 bucket create pocketrec-sync
+#         npx wrangler secret put TOKEN_SECRET   (any long random string)
+#         npx wrangler secret put SIGNUP_CODE    (what new accounts must type)
+#         npx wrangler r2 bucket lifecycle add pocketrec-sync audio-30-days audio/ --expire-days 30 -y
+#           (audio only stays long enough for your other PCs to fetch it)
+#         npx wrangler deploy
+name = "pocketrec-sync"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "pocketrec-sync"

@@ -11,6 +11,7 @@ pub mod llm;
 pub mod models;
 pub mod ollama;
 pub mod recipes;
+pub mod sync;
 pub mod transcribe;
 
 use std::path::{Path, PathBuf};

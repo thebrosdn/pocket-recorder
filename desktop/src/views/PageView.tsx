@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ask } from "@tauri-apps/plugin-dialog";
+import { listen } from "@tauri-apps/api/event";
 import { FolderOpen, MoreHorizontal, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 import { api, errorText, PageBundle, Recipe } from "../api";
 import { useApp } from "../App";
@@ -51,6 +52,16 @@ export default function PageView({ pageId }: { pageId: string }) {
     load();
     api.listRecipes().then(setRecipes);
   }, [load]);
+
+  // Reload, editor included, when another PC changed this page.
+  useEffect(() => {
+    const un = listen<string[]>("sync-pulled", (e) => {
+      if (e.payload.includes(pageId)) load().then(() => setEditorKey((k) => k + 1));
+    });
+    return () => {
+      un.then((f) => f());
+    };
+  }, [pageId, load]);
 
   // Reload when this recording's job finishes a step.
   useEffect(() => {

@@ -3,7 +3,8 @@ import { ask, open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { listen } from "@tauri-apps/api/event";
 import { CheckCircle2, Download, FolderOpen, RefreshCw, Trash2, X, XCircle } from "lucide-react";
-import { api, errorText, OllamaSetupEvent, OllamaStatus, ProviderCheck, UpdateProgress } from "../api";
+import { api, errorText, OllamaSetupEvent, OllamaStatus, ProviderCheck, SyncStatus, UpdateProgress } from "../api";
+import { dateTime } from "../format";
 import { useApp } from "../App";
 import { applyTheme, storedTheme, THEMES } from "../theme";
 
@@ -340,6 +341,8 @@ export default function SettingsView() {
         </p>
       </Group>
 
+      <AccountSync />
+
       <Updates />
 
       <Group title="Library">
@@ -394,6 +397,132 @@ function Choice({ checked, onChange, title, text }: { checked: boolean; onChange
         <div className="text-xs text-stone-500">{text}</div>
       </div>
     </label>
+  );
+}
+
+/** Filled in once the sync server is deployed; Settings can override it. */
+const DEFAULT_SYNC_URL = "";
+
+function AccountSync() {
+  const { toast } = useApp();
+  const [status, setStatus] = useState<SyncStatus | null>(null);
+  const [url, setUrl] = useState(DEFAULT_SYNC_URL);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [mode, setMode] = useState<"signin" | "signup">("signin");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.syncStatus().then((s) => {
+      setStatus(s);
+      if (s.url) setUrl(s.url);
+      if (s.email) setEmail(s.email);
+    });
+    const un = listen<SyncStatus>("sync-status", (e) => setStatus(e.payload));
+    return () => {
+      un.then((f) => f());
+    };
+  }, []);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      setStatus(await api.syncLogin(url, email, password, mode === "signup" ? code : null, mode === "signup"));
+      setPassword("");
+      setCode("");
+      toast(mode === "signup" ? "Account created. Syncing now." : "Signed in. Syncing now.", "success");
+    } catch (err) {
+      setError(errorText(err));
+    }
+    setBusy(false);
+  }
+
+  async function syncNow() {
+    setError(null);
+    setStatus((s) => (s ? { ...s, running: true } : s));
+    try {
+      const r = await api.syncNow();
+      if (r && r.conflicts > 0)
+        toast(`${r.conflicts} change${r.conflicts === 1 ? " was" : "s were"} made on both PCs. This PC's version was kept.`, "info");
+    } catch (err) {
+      setError(errorText(err));
+    }
+    setStatus(await api.syncStatus());
+  }
+
+  async function signOut() {
+    if (!(await ask("Sign out of sync on this PC? Your notes stay here.", { title: "Sign out", kind: "warning" }))) return;
+    setStatus(await api.syncLogout());
+  }
+
+  if (!status) return null;
+
+  if (status.signedIn)
+    return (
+      <Group title="Account & sync" note="Your pages, subjects, notes, transcripts, todos and questions sync between your PCs every 30 seconds.">
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <span className="flex items-center gap-1.5 text-stone-700">
+            <CheckCircle2 size={16} className="text-emerald-600" /> Signed in as <strong>{status.email}</strong>
+          </span>
+          <button className="btn" onClick={syncNow} disabled={status.running}>
+            <RefreshCw size={14} className={status.running ? "animate-spin" : ""} />
+            {status.running ? "Syncing..." : "Sync now"}
+          </button>
+          <button className="btn" onClick={signOut}>
+            Sign out
+          </button>
+        </div>
+        <p className="mt-2 text-sm text-stone-500">
+          {status.lastAt ? `Last synced ${dateTime(status.lastAt)}.` : "Not synced yet."} Audio is shared for 30 days, then only the notes
+          and transcript stay in sync.
+        </p>
+        {(error ?? status.lastError) && <p className="mt-2 text-sm text-red-700">{error ?? status.lastError}</p>}
+      </Group>
+    );
+
+  return (
+    <Group title="Account & sync" note="Sign in to keep your notes the same on every PC you use.">
+      {status.lastError && <p className="mb-2 text-sm text-red-700">{status.lastError}</p>}
+      <form onSubmit={submit} className="max-w-md">
+        <Field label="Email">
+          <input className="input" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
+        </Field>
+        <Field label="Password" hint={mode === "signup" ? "At least 8 characters." : undefined}>
+          <input
+            className="input"
+            type="password"
+            autoComplete={mode === "signup" ? "new-password" : "current-password"}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+          />
+        </Field>
+        {mode === "signup" && (
+          <Field label="Sign-up code" hint="The code set on your sync server, so strangers can't make accounts.">
+            <input className="input" value={code} onChange={(e) => setCode(e.target.value)} required />
+          </Field>
+        )}
+        <details className="mt-4 text-sm" open={!url}>
+          <summary className="cursor-pointer text-stone-500">Sync server</summary>
+          <Field label="Server address" hint="Your Cloudflare Worker, for example https://pocketrec-sync.you.workers.dev">
+            <input className="input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://..." required />
+          </Field>
+        </details>
+        <div className="mt-4 flex items-center gap-3">
+          <button className="btn btn-primary" type="submit" disabled={busy}>
+            {busy ? "Please wait..." : mode === "signup" ? "Create account" : "Sign in"}
+          </button>
+          <button type="button" className="text-sm text-stone-500 underline" onClick={() => setMode(mode === "signup" ? "signin" : "signup")}>
+            {mode === "signup" ? "I already have an account" : "Create an account"}
+          </button>
+        </div>
+        {error && <p className="mt-2 text-sm text-red-700">{error}</p>}
+      </form>
+    </Group>
   );
 }
 

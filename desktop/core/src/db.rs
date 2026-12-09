@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{new_id, now_ms};
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS settings (
@@ -117,6 +117,17 @@ ALTER TABLE pages ADD COLUMN category_id TEXT REFERENCES categories(id) ON DELET
 ALTER TABLE pages ADD COLUMN suggested_category_id TEXT REFERENCES categories(id) ON DELETE SET NULL;
 "#;
 
+/// What this PC last sent to or got from the sync server, per document: the
+/// hash of its contents then, or "deleted". See sync.rs.
+const SCHEMA_V3: &str = r#"
+CREATE TABLE IF NOT EXISTS sync_state (
+  kind TEXT NOT NULL,
+  id   TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  PRIMARY KEY (kind, id)
+);
+"#;
+
 pub fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
     conn.busy_timeout(std::time::Duration::from_secs(10))?;
@@ -134,6 +145,9 @@ fn migrate(conn: &Connection) -> Result<()> {
     }
     if version < 2 {
         conn.execute_batch(&format!("BEGIN; {SCHEMA_V2} PRAGMA user_version = 2; COMMIT;"))?;
+    }
+    if version < 3 {
+        conn.execute_batch(&format!("BEGIN; {SCHEMA_V3} PRAGMA user_version = 3; COMMIT;"))?;
     }
     if version != SCHEMA_VERSION {
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;

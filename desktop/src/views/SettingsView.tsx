@@ -400,8 +400,8 @@ function Choice({ checked, onChange, title, text }: { checked: boolean; onChange
   );
 }
 
-/** Filled in once the sync server is deployed; Settings can override it. */
-const DEFAULT_SYNC_URL = "";
+/** Daniel's sync server; the field under "Sync server" can point elsewhere. */
+const DEFAULT_SYNC_URL = "https://pocketrec-sync.thebrosdn.workers.dev";
 
 function AccountSync() {
   const { toast } = useApp();

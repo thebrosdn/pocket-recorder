@@ -477,7 +477,7 @@ function AccountSync() {
           </button>
         </div>
         <p className="mt-2 text-sm text-stone-500">
-          {status.lastAt ? `Last synced ${dateTime(status.lastAt)}.` : "Not synced yet."} Audio is shared for 30 days, then only the notes
+          {status.lastAt ? `Last synced ${dateTime(status.lastAt)}.` : "Not synced yet."} Audio is shared for 7 days, then only the notes
           and transcript stay in sync.
         </p>
         {(error ?? status.lastError) && <p className="mt-2 text-sm text-red-700">{error ?? status.lastError}</p>}

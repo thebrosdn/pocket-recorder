@@ -8,7 +8,7 @@
  *   u/<uid>/manifest.json         { rev, docs: { "<kind>/<id>": { rev, deleted } } }
  *   u/<uid>/docs/<kind>/<id>.json { kind, id, rev, deleted, data }
  *   audio/<uid>/<sha256>          audio files; an R2 lifecycle rule deletes
- *                                 everything under audio/ after 30 days
+ *                                 everything under audio/ after 7 days
  * Every change gets the next revision number, so a device asks for
  * "everything after revision N" and never misses or repeats a change.
  */

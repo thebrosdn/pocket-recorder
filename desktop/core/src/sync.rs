@@ -12,7 +12,7 @@
 //! that decides conflicts: if both PCs changed the same document, this PC's
 //! version wins and the other PC's version of a page is kept as a copy.
 //!
-//! Audio goes through the same bucket and is deleted there after 30 days, so a
+//! Audio goes through the same bucket and is deleted there after 7 days, so a
 //! recording synced later has its notes and transcript but no audio.
 
 use std::collections::{HashMap, HashSet};
@@ -37,10 +37,10 @@ const KINDS: [&str; 6] = ["category", "recording", "page", "segments", "task", "
 const PUSH_BATCH: usize = 200;
 const DELETED: &str = "deleted";
 const DAY_MS: i64 = 86_400_000;
-/// Audio stays on the server for 30 days. Upload only what will still be
+/// Audio stays on the server for 7 days. Upload only what will still be
 /// useful there, and stop asking for audio that has surely expired.
-const AUDIO_UPLOAD_DAYS: i64 = 28;
-const AUDIO_DOWNLOAD_DAYS: i64 = 30;
+const AUDIO_UPLOAD_DAYS: i64 = 6;
+const AUDIO_DOWNLOAD_DAYS: i64 = 7;
 
 pub const KEY_URL: &str = "sync.url";
 const KEY_TOKEN: &str = "sync.token";

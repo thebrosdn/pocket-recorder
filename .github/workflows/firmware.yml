@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        env: [recorder, recorder_serial, test_blink, test_sd, test_adc]
+        env: [recorder, recorder_serial, test_blink, test_sd, test_adc, test_mic_scan]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

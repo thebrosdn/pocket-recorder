@@ -7,9 +7,12 @@
 // ---------------------------------------------------------------- pins
 #define PIN_REC   1    // D0, REC button to GND, INPUT_PULLUP
 #define PIN_PWR   2    // D1, PWR button to GND, RTC capable (deep sleep wake)
-#define MIC_GAIN  3    // D2, MAX9814 GAIN
-#define MIC_AR    4    // D3, MAX9814 A/R, always left floating
-#define MIC_OUT   5    // D4, MAX9814 OUT = ADC1 channel 4
+// The PCB's J5 silk reads GAIN, A/R, OUT, VDD, GND, but the Adafruit-style
+// MAX9814 breakout's pins run AR, Out, Gain, Vdd, GND. Plugged straight in,
+// the breakout's pins land like this (confirmed on the first board):
+#define MIC_AR    3    // D2 <- breakout AR, always left floating
+#define MIC_OUT   4    // D3 <- breakout Out = ADC1 channel 3
+#define MIC_GAIN  5    // D4 <- breakout Gain
 #define PIN_LED   44   // D7, status LED, HIGH = on
 
 #define SD_SCK    7    // D8
@@ -36,7 +39,7 @@ enum MicGain : uint8_t {
 // ---------------------------------------------------------------- audio
 #define SAMPLE_RATE_HZ   16000   // output WAV rate, what Whisper wants
 #define ADC_OVERSAMPLE   4       // ADC runs at SAMPLE_RATE_HZ * this; samples are averaged
-#define ADC_CHANNEL_NUM  4       // ADC1_CH4 = GPIO5
+#define ADC_CHANNEL_NUM  3       // ADC1_CH3 = GPIO4 (D3)
 #define HPF_CUTOFF_HZ    30.0f   // one-pole DC-removal high pass
 #define DIGITAL_GAIN     1.0f    // default linear gain after the high pass (SETTINGS.TXT: digital_gain)
 #define LIMITER_KNEE     24000   // soft limiter starts compressing above this (int16 scale)

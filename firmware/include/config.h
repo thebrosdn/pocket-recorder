@@ -75,6 +75,7 @@ enum MicGain : uint8_t {
 #define LED_WIFI_ON_MS       60
 #define LED_WIFI_GAP_MS      140
 
+#define USB_RETRY_MS         10000    // USB drive failed to start: retry this often
 #define LED_USB_ON_MS        1000     // USB drive: slow 1 s on, 1 s off
 #define LED_USB_PERIOD_MS    2000
 #define LED_MARK_OFF_MS      150      // bookmark: short flick off while recording

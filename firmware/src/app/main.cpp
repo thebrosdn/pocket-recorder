@@ -114,14 +114,24 @@ void toggleWifi() {
   }
 }
 
-void startUsbDrive() {
-  evlog::log("usb drive on");  // last line before the computer owns the card
+// A failed start is retried at most every USB_RETRY_MS and logged once per
+// plug-in, so it can't hammer the card (it once wrote ~50 log lines a second).
+uint32_t g_usbRetryAt = 0;
+bool g_usbFailLogged = false;
+
+void startUsbDrive(uint32_t now) {
+  if (int32_t(now - g_usbRetryAt) < 0) return;
+  if (!g_usbFailLogged) evlog::log("usb drive on");  // last line before the computer owns the card
   evlog::setCardWritable(false);
   if (!usbdisk::start()) {
     evlog::setCardWritable(true);
-    evlog::log("usb drive failed to start");
+    if (!g_usbFailLogged) evlog::log("usb drive failed to start, retrying every %u s",
+                                     unsigned(USB_RETRY_MS / 1000));
+    g_usbFailLogged = true;
+    g_usbRetryAt = now + USB_RETRY_MS;
     return;
   }
+  g_usbFailLogged = false;
   setCpuFrequencyMhz(CPU_MHZ_USB);
 }
 
@@ -259,12 +269,16 @@ void loop() {
 
   // ---- USB drive
   bool host = usbdisk::hostConnected();  // call every pass: it also clears the eject latch
+  if (!host) {
+    g_usbFailLogged = false;  // next plug-in starts fresh
+    g_usbRetryAt = now;
+  }
   if (usbdisk::active()) {
     if (!host || usbdisk::ejected()) stopUsbDrive();
     g_lastActivity = now;
   } else if (host && !usbdisk::ejected() && usbdisk::supported() && settings::get().usbDrive &&
              g_sdOk && !recorder::recording() && !wifisync::active()) {
-    startUsbDrive();
+    startUsbDrive(now);
   }
 
   // ---- Wi-Fi sync

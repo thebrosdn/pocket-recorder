@@ -22,6 +22,7 @@ namespace {
 USBMSC msc;
 std::atomic<bool> g_active{false};
 std::atomic<bool> g_ejected{false};
+bool g_begun = false;  // msc.begin() is called once; end() + begin() again fails
 uint16_t g_sectorSize = 512;
 
 int32_t onRead(uint32_t lba, uint32_t offset, void* buffer, uint32_t bufsize) {
@@ -71,7 +72,10 @@ bool start() {
   g_sectorSize = SD.sectorSize();
   if (!sectors || !g_sectorSize) return false;
   g_ejected = false;
-  if (!msc.begin(sectors, g_sectorSize)) return false;
+  if (!g_begun) {
+    if (!msc.begin(sectors, g_sectorSize)) return false;
+    g_begun = true;
+  }
   g_active = true;
   msc.mediaPresent(true);
   return true;
@@ -79,9 +83,10 @@ bool start() {
 
 void stop() {
   if (!g_active) return;
+  // Keep the MSC interface alive and just report "no medium": restarting it
+  // with end() + begin() doesn't work within one boot.
   msc.mediaPresent(false);
   g_active = false;
-  msc.end();
 }
 
 bool active() { return g_active; }

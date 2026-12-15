@@ -192,7 +192,9 @@ void writerTask(void*) {
 }  // namespace
 
 void applyMicGain() {
-  pinMode(MIC_AR, INPUT);  // A/R stays floating: 1:4000 attack/release
+  // Mic power and ground share D3/D2 with jumper wires: never drive them.
+  pinMode(MIC_GND_PIN, INPUT);
+  pinMode(MIC_VDD_PIN, INPUT);
 #if MIC_GAIN_PIN_USABLE
   switch (settings::get().micGainDb) {
     case 50:

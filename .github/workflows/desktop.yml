@@ -63,6 +63,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # Pinned (the version on Daniel's PC): a new "latest" SDK left the
+      # cached whisper.cpp Vulkan build with missing shader symbols. The
+      # version is part of the cache key so a change rebuilds from scratch.
+      - name: Vulkan SDK version
+        shell: pwsh
+        run: '"VULKAN_VERSION=1.4.363.0" | Out-File -FilePath $env:GITHUB_ENV -Append'
       # rust-cache only caches the target dir under the workspace, and ours
       # lives at C:\t, so cache the build output separately.
       - uses: Swatinem/rust-cache@v2
@@ -73,10 +79,10 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: C:\t
-          key: target-avx2-${{ matrix.flavor }}-${{ hashFiles('desktop/Cargo.lock') }}-${{ github.sha }}
+          key: target-avx2-vk${{ env.VULKAN_VERSION }}-${{ matrix.flavor }}-${{ hashFiles('desktop/Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            target-avx2-${{ matrix.flavor }}-${{ hashFiles('desktop/Cargo.lock') }}-
-            target-avx2-${{ matrix.flavor }}-
+            target-avx2-vk${{ env.VULKAN_VERSION }}-${{ matrix.flavor }}-${{ hashFiles('desktop/Cargo.lock') }}-
+            target-avx2-vk${{ env.VULKAN_VERSION }}-${{ matrix.flavor }}-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -99,7 +105,7 @@ jobs:
         if: matrix.flavor == 'gpu'
         shell: pwsh
         run: |
-          Invoke-WebRequest -Uri https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-sdk.exe -OutFile $env:RUNNER_TEMP\vulkan-sdk.exe
+          Invoke-WebRequest -Uri https://sdk.lunarg.com/sdk/download/${{ env.VULKAN_VERSION }}/windows/vulkan-sdk.exe -OutFile $env:RUNNER_TEMP\vulkan-sdk.exe
           Start-Process -Wait -FilePath $env:RUNNER_TEMP\vulkan-sdk.exe -ArgumentList '--root','C:\VulkanSDK','--accept-licenses','--default-answer','--confirm-command','install'
           "VULKAN_SDK=C:\VulkanSDK" | Out-File -FilePath $env:GITHUB_ENV -Append
           "C:\VulkanSDK\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append

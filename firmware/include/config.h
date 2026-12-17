@@ -86,6 +86,7 @@ enum MicGain : uint8_t {
 #define MAX_RECORDING_BYTES  (0xFFFFFFFFUL - 64UL * 1024 * 1024)
 #define SETTINGS_PATH        "/SETTINGS.TXT"
 #define LOG_PATH             "/SYSTEM.LOG"
+#define STATUS_PATH          "/STATUS.TXT"  // battery estimate for the desktop app
 #define LOG_OLD_PATH         "/SYSTEM.OLD"
 #define LOG_MAX_BYTES        (256UL * 1024)   // SYSTEM.LOG rolls over to SYSTEM.OLD
 #define MARK_QUEUE_LEN       32               // bookmarks waiting to be written
@@ -98,6 +99,15 @@ enum MicGain : uint8_t {
 #define USB_VENDOR           "PocketRc"     // 8 characters max
 #define USB_PRODUCT          "Recorder"     // 16 characters max
 #define CPU_MHZ_USB          160
+
+// ---------------------------------------------------------------- battery estimate
+// No battery sensor on this board, so charge is counted from typical currents.
+#define BATTERY_MAH          1250     // default; SETTINGS.TXT battery_mah
+#define BATT_RECORD_MA       75.0f    // recording: CPU 160 MHz, ADC, SD writes, mic
+#define BATT_IDLE_MA         35.0f    // awake, idle
+#define BATT_SLEEP_MA        3.5f     // deep sleep, mostly the always-on mic
+#define BATT_CHARGE_MA       90.0f    // net charge while plugged into a computer
+#define BATT_SAVE_MS         60000    // save the running figure to flash this often
 
 
 #define SERIAL_BAUD          115200

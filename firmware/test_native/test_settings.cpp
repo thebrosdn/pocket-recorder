@@ -62,6 +62,12 @@ int main() {
   CHECK(s.usbDrive);
   CHECK(!line(s, "usb_drive = maybe"));
 
+  // battery size
+  CHECK(line(s, "battery_mah = 1250"));
+  CHECK(s.batteryMah == 1250);
+  CHECK(!line(s, "battery_mah = 50"));
+  CHECK(s.batteryMah == 1250);
+
   // wifi_password from older cards is accepted and ignored
   CHECK(line(s, "wifi_password = pocketrec"));
   CHECK(line(s, "wifi_password = x"));
@@ -78,7 +84,7 @@ int main() {
   memcpy(buf, SETTINGS_DEFAULT_TEXT, sizeof buf);
   for (char* l = strtok(buf, "\n"); l; l = strtok(nullptr, "\n")) CHECK(line(d, l));
   CHECK(d.micGainDb == 60 && d.usbDrive && d.idleSleepMinutes == 5 &&
-        fabsf(d.digitalGain - 1.0f) < 1e-6f);
+        fabsf(d.digitalGain - 1.0f) < 1e-6f && d.batteryMah == 1250);
 
   printf(failures ? "%d FAILED\n" : "all settings tests passed\n", failures);
   return failures ? 1 : 0;

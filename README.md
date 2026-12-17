@@ -65,6 +65,7 @@ if drive mode ever gives trouble. Every push builds all of these on GitHub (the
 | `REC0001.WAV`, ... | recordings, 16 kHz 16-bit mono |
 | `REC0001.MRK` | bookmarks for that recording, one time in seconds per line |
 | `SETTINGS.TXT` | settings, written with defaults on first boot (below) |
+| `STATUS.TXT` | battery estimate, written each time you plug into a computer |
 | `SYSTEM.LOG` | boots, recordings, errors, sleep; rolls over to `SYSTEM.OLD` at 256 KB |
 
 `SETTINGS.TXT` is plain `name = value` lines, read each time the recorder wakes or the card
@@ -76,6 +77,15 @@ is remounted. Bad lines are skipped and noted in `SYSTEM.LOG`.
 | `digital_gain` | 1.0 | 0.25 to 16 |
 | `idle_sleep_minutes` | 5 | 0 (never) to 240 |
 | `usb_drive` | yes | yes or no |
+| `battery_mah` | 1250 | 100 to 10000 (LiPo size, for the battery estimate) |
+
+### Battery estimate
+
+The board can't measure its battery, so the firmware counts charge instead: typical
+currents for recording, idle and sleep, and charge added while plugged into a computer.
+Each time you plug in, it writes the estimate to `STATUS.TXT` (and `SYSTEM.LOG`), and the
+desktop app shows it. It drifts over time; a full charge from a computer pulls it back to
+100%. Charging from a wall plug isn't counted, because the recorder can't tell.
 
 ### USB drive mode
 

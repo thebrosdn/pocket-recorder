@@ -15,6 +15,7 @@
 #include <driver/rtc_io.h>
 #include <esp_sleep.h>
 
+#include "battery_est.h"
 #include "button.h"
 #include "config.h"
 #include "led.h"
@@ -101,7 +102,14 @@ bool g_usbFailLogged = false;
 
 void startUsbDrive(uint32_t now) {
   if (int32_t(now - g_usbRetryAt) < 0) return;
-  if (!g_usbFailLogged) evlog::log("usb drive on");  // last line before the computer owns the card
+  if (!g_usbFailLogged) {
+    // Last writes before the computer owns the card.
+    if (battery_est::writeStatusFile())
+      evlog::log("battery ~%d%% (%.0f mAh), ~%lu min of recording left (estimate)",
+                 battery_est::percent(), battery_est::mahLeft(),
+                 (unsigned long)battery_est::recordMinutesLeft());
+    evlog::log("usb drive on");
+  }
   evlog::setCardWritable(false);
   if (!usbdisk::start()) {
     evlog::setCardWritable(true);
@@ -148,6 +156,7 @@ void stopUsbDrive() {
     rtc_gpio_pulldown_dis(pin);
   }
   esp_sleep_enable_ext1_wakeup(WAKE_PINS_MASK, ESP_EXT1_WAKEUP_ANY_LOW);
+  battery_est::beforeSleep();
   Serial.flush();
   esp_deep_sleep_start();
 }
@@ -197,6 +206,8 @@ void setup() {
   evlog::log("boot, woke by %s, card %s, firmware " __DATE__, wakeReason(),
               g_sdOk ? "ok" : "MISSING");
   if (!g_recorderOk) evlog::log("audio init FAILED (PSRAM or ADC)");
+  battery_est::begin();  // after SETTINGS.TXT: it holds the battery size
+  evlog::log("battery ~%d%% (estimate)", battery_est::percent());
   g_lastActivity = millis();
 }
 
@@ -255,6 +266,11 @@ void loop() {
              g_sdOk && !recorder::recording()) {
     startUsbDrive(now);
   }
+
+  // ---- battery estimate (a computer on the cable charges the LiPo)
+  battery_est::update(recorder::recording() ? battery_est::RECORDING
+                      : host                ? battery_est::CHARGING
+                                            : battery_est::IDLE);
 
   // ---- idle sleep
   uint32_t timeout = idleTimeoutMs();

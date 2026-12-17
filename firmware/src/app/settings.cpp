@@ -15,6 +15,7 @@ Settings makeDefaults() {
   s.micGainDb = MIC_GAIN_MODE == MIC_GAIN_40DB ? 40 : MIC_GAIN_MODE == MIC_GAIN_50DB ? 50 : 60;
   s.digitalGain = DIGITAL_GAIN;
   s.idleSleepMinutes = IDLE_TIMEOUT_MIN;
+  s.batteryMah = BATTERY_MAH;
   return s;
 }
 
@@ -49,9 +50,9 @@ void load() {
       evlog::log("settings: line %d ignored: %s", lineNo, err);
   }
   f.close();
-  evlog::log("settings: mic %d dB, gain %.2f, sleep %d min, usb drive %s",
+  evlog::log("settings: mic %d dB, gain %.2f, sleep %d min, usb drive %s, battery %d mAh",
               g_settings.micGainDb, g_settings.digitalGain, g_settings.idleSleepMinutes,
-              g_settings.usbDrive ? "on" : "off");
+              g_settings.usbDrive ? "on" : "off", g_settings.batteryMah);
 }
 
 }  // namespace settings

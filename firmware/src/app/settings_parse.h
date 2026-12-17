@@ -17,6 +17,7 @@ struct Settings {
   float digitalGain = 1.0f;    // 0.25 .. 16
   int idleSleepMinutes = 5;    // 0 = never, max 240
   bool usbDrive = true;
+  int batteryMah = 1250;       // LiPo capacity, 100 .. 10000
 };
 
 namespace settings_parse {
@@ -94,6 +95,11 @@ inline bool parseLine(Settings& s, const char* line, char* err, size_t errLen) {
     snprintf(err, errLen, "usb_drive must be yes or no");
     return false;
   }
+  if (!strcasecmp(key, "battery_mah")) {
+    if (parseInt(val, 100, 10000, s.batteryMah)) return true;
+    snprintf(err, errLen, "battery_mah must be 100 to 10000");
+    return false;
+  }
   // Wi-Fi sync was removed; older cards still have this line, so it is
   // accepted and ignored rather than logged as an error.
   if (!strcasecmp(key, "wifi_password")) return true;
@@ -118,4 +124,7 @@ static const char SETTINGS_DEFAULT_TEXT[] =
     "idle_sleep_minutes = 5\n"
     "\n"
     "# Show the card as a USB drive when plugged into a computer: yes or no.\n"
-    "usb_drive = yes\n";
+    "usb_drive = yes\n"
+    "\n"
+    "# Battery size in mAh, for the battery estimate shown in the desktop app.\n"
+    "battery_mah = 1250\n";

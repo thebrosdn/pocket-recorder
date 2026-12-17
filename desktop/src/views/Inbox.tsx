@@ -6,6 +6,7 @@ import { useApp } from "../App";
 import { dateTime, duration } from "../format";
 import StatusBadge from "../components/StatusBadge";
 import JobProgress from "../components/JobProgress";
+import RecorderBattery from "../components/RecorderBattery";
 
 const AUDIO = ["wav", "mp3", "m4a", "aac", "mp4", "flac", "ogg", "oga", "opus", "webm"];
 
@@ -61,6 +62,10 @@ export default function Inbox() {
           </button>
         </div>
       )}
+
+      {cards.map((c) => (
+        <RecorderBattery key={`b-${c.root}`} card={c} />
+      ))}
 
       {newOnCard.map((c) => (
         <div key={c.root} className="mb-4 flex items-center justify-between rounded-xl border border-sky-200 bg-sky-50 px-4 py-3">

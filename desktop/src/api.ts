@@ -169,6 +169,16 @@ export interface CardInfo {
   files: number;
   newFiles: number;
   newBytes: number;
+  status: RecorderStatus | null;
+}
+
+// The recorder's own battery estimate, written to STATUS.TXT when plugged in.
+export interface RecorderStatus {
+  batteryPercent: number;
+  batteryMahLeft: number;
+  batteryMah: number;
+  recordMinutesLeft: number;
+  boot: number;
 }
 
 export type ImportOutcome =

@@ -17,6 +17,50 @@ pub struct CardInfo {
     pub files: usize,
     pub new_files: usize,
     pub new_bytes: u64,
+    /// Battery estimate the recorder wrote to STATUS.TXT when it was plugged in.
+    pub status: Option<RecorderStatus>,
+}
+
+/// STATUS.TXT from the card root. The recorder has no battery sensor, so these
+/// are its own estimates, as of the moment it was plugged in.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecorderStatus {
+    pub battery_percent: u32,
+    pub battery_mah_left: u32,
+    pub battery_mah: u32,
+    pub record_minutes_left: u32,
+    pub boot: u32,
+}
+
+pub fn parse_status(text: &str) -> Option<RecorderStatus> {
+    let mut s = RecorderStatus::default();
+    let mut seen = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('#') {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else { continue };
+        let Ok(n) = v.trim().parse::<u32>() else { continue };
+        match k.trim() {
+            "battery_percent" => {
+                s.battery_percent = n.min(100);
+                seen = true;
+            }
+            "battery_mah_left" => s.battery_mah_left = n,
+            "battery_mah" => s.battery_mah = n,
+            "record_minutes_left" => s.record_minutes_left = n,
+            "boot" => s.boot = n,
+            _ => {}
+        }
+    }
+    seen.then_some(s)
+}
+
+fn read_status(root: &Path) -> Option<RecorderStatus> {
+    let text = std::fs::read_to_string(root.join("STATUS.TXT")).ok()?;
+    parse_status(&text)
 }
 
 /// Candidate mount points for removable cards.
@@ -67,7 +111,8 @@ pub fn scan_cards(lib: &Library) -> Result<Vec<CardInfo>> {
             continue;
         }
         let files = recorder_files(&root);
-        if files.is_empty() {
+        let status = read_status(&root);
+        if files.is_empty() && status.is_none() {
             continue;
         }
         let mut new_files = 0;
@@ -79,7 +124,7 @@ pub fn scan_cards(lib: &Library) -> Result<Vec<CardInfo>> {
                 new_bytes += size;
             }
         }
-        cards.push(CardInfo { root: root.to_string_lossy().into_owned(), files: files.len(), new_files, new_bytes });
+        cards.push(CardInfo { root: root.to_string_lossy().into_owned(), files: files.len(), new_files, new_bytes, status });
     }
     Ok(cards)
 }
@@ -103,4 +148,17 @@ pub fn import_card(lib: &Library, root: &Path, mut on_file: impl FnMut(usize, us
         out.push(r);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_status_file() {
+        let t = "# comment\nbattery_percent = 63\nbattery_mah_left = 790\nbattery_mah = 1250\nrecord_minutes_left = 632\nboot = 41\nfirmware = Dec 17 2026\n";
+        let s = parse_status(t).unwrap();
+        assert_eq!(s, RecorderStatus { battery_percent: 63, battery_mah_left: 790, battery_mah: 1250, record_minutes_left: 632, boot: 41 });
+        assert!(parse_status("nothing here").is_none());
+    }
 }

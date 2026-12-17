@@ -674,6 +674,9 @@ fn spawn_card_watcher(app: AppHandle, lib: Library, worker: WorkerHandle) {
                             let _ = import_card_inner(&app, &lib, &worker, Path::new(&card.root));
                         }
                     }
+                    if present.iter().any(|r| !now.contains(r)) {
+                        let _ = app.emit("card-removed", ());
+                    }
                     present = now;
                 }
                 std::thread::sleep(Duration::from_secs(3));

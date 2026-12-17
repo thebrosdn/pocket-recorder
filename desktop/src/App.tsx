@@ -202,6 +202,9 @@ export default function App() {
           if (d.error) refreshModels();
         }
       }),
+      listen("card-removed", () => {
+        api.scanCards().then(setCards).catch(() => {});
+      }),
       listen<CardInfo>("card-detected", (e) => {
         const c = e.payload;
         api.scanCards().then(setCards).catch(() => {});

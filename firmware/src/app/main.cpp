@@ -1,7 +1,7 @@
 // PocketRecorder firmware: the "OS" that runs the recorder.
 //
 //   REC tap          idle: start recording / recording: stop and save
-//   PWR tap          idle: Wi-Fi sync on / off (retries a missing card first)
+//   PWR tap          idle: retries a missing card
 //                    recording: drop a bookmark (REC####.MRK)
 //   PWR hold 1.5 s   save anything in progress, then deep sleep
 //   REC or PWR       while asleep: wake to idle (long blink)
@@ -23,7 +23,6 @@
 #include "storage.h"
 #include "event_log.h"
 #include "usb_disk.h"
-#include "wifi_sync.h"
 
 namespace {
 
@@ -95,25 +94,6 @@ void stopRecording() {
   }
 }
 
-void stopWifi() {
-  if (!wifisync::active()) return;
-  wifisync::stop();
-  setCpuFrequencyMhz(CPU_MHZ_IDLE);
-  evlog::log("wifi off");
-}
-
-void toggleWifi() {
-  if (wifisync::active()) return stopWifi();
-  if (!g_sdOk && !mountCard()) return;  // error pattern keeps showing
-  setCpuFrequencyMhz(CPU_MHZ_WIFI);
-  if (wifisync::start()) {
-    evlog::log("wifi on");
-  } else {
-    setCpuFrequencyMhz(CPU_MHZ_IDLE);
-    refuse();
-  }
-}
-
 // A failed start is retried at most every USB_RETRY_MS and logged once per
 // plug-in, so it can't hammer the card (it once wrote ~50 log lines a second).
 uint32_t g_usbRetryAt = 0;
@@ -147,7 +127,6 @@ void stopUsbDrive() {
 
 [[noreturn]] void goToSleep(const char* why) {
   if (recorder::recording()) stopRecording();
-  stopWifi();
   stopUsbDrive();
   evlog::log("sleep (%s)", why);
   storage::unmount();
@@ -188,8 +167,6 @@ void updateLed(uint32_t now) {
     led.setMode(StatusLed::SOLID);
   } else if (usbdisk::active()) {
     led.setMode(StatusLed::USB_DRIVE);
-  } else if (wifisync::active()) {
-    led.setMode(StatusLed::WIFI);
   } else {
     led.setMode(g_sdOk && !g_cardFull ? StatusLed::IDLE : StatusLed::SD_ERROR);
   }
@@ -202,7 +179,7 @@ void setup() {
   Serial.begin(SERIAL_BAUD);
   Serial.setTxTimeoutMs(0);  // never stall when no terminal is listening
   setCpuFrequencyMhz(CPU_MHZ_IDLE);
-  // Wi-Fi and Bluetooth stay off until Wi-Fi sync is turned on.
+  // Wi-Fi and Bluetooth are never started.
 
   // Back to normal GPIOs after a deep sleep wake.
   rtc_gpio_deinit((gpio_num_t)PIN_REC);
@@ -211,7 +188,6 @@ void setup() {
   recBtn.begin(PIN_REC, 0);
   pwrBtn.begin(PIN_PWR, PWR_HOLD_SLEEP_MS);
   usbdisk::begin();
-  wifisync::setBusyHook([] { led.update(millis()); });
 
   led.blinkBlocking(LED_BOOT_MS);
   evlog::begin();
@@ -241,8 +217,7 @@ void loop() {
     } else if (g_cardFull) {
       refuse();
     } else {
-      stopWifi();
-      startRecording();
+          startRecording();
     }
   }
 
@@ -258,8 +233,8 @@ void loop() {
       }
     } else if (usbdisk::active()) {
       refuse();
-    } else {
-      toggleWifi();
+    } else if (!g_sdOk) {
+      mountCard();  // the error pattern keeps showing if it is still missing
     }
   }
 
@@ -277,16 +252,8 @@ void loop() {
     if (!host || usbdisk::ejected()) stopUsbDrive();
     g_lastActivity = now;
   } else if (host && !usbdisk::ejected() && usbdisk::supported() && settings::get().usbDrive &&
-             g_sdOk && !recorder::recording() && !wifisync::active()) {
+             g_sdOk && !recorder::recording()) {
     startUsbDrive(now);
-  }
-
-  // ---- Wi-Fi sync
-  if (wifisync::active()) {
-    wifisync::loop();
-    now = millis();  // a download may have kept loop() busy for minutes
-    if (now - wifisync::lastRequestMs() >= WIFI_IDLE_TIMEOUT_MS) stopWifi();
-    g_lastActivity = now;  // the normal idle timer starts once Wi-Fi is off
   }
 
   // ---- idle sleep

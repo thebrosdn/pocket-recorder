@@ -15,7 +15,6 @@ Settings makeDefaults() {
   s.micGainDb = MIC_GAIN_MODE == MIC_GAIN_40DB ? 40 : MIC_GAIN_MODE == MIC_GAIN_50DB ? 50 : 60;
   s.digitalGain = DIGITAL_GAIN;
   s.idleSleepMinutes = IDLE_TIMEOUT_MIN;
-  strlcpy(s.wifiPassword, WIFI_AP_PASSWORD, sizeof s.wifiPassword);
   return s;
 }
 

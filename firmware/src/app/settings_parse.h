@@ -17,7 +17,6 @@ struct Settings {
   float digitalGain = 1.0f;    // 0.25 .. 16
   int idleSleepMinutes = 5;    // 0 = never, max 240
   bool usbDrive = true;
-  char wifiPassword[64] = "pocketrec";  // WPA2: 8..63 characters
 };
 
 namespace settings_parse {
@@ -95,15 +94,9 @@ inline bool parseLine(Settings& s, const char* line, char* err, size_t errLen) {
     snprintf(err, errLen, "usb_drive must be yes or no");
     return false;
   }
-  if (!strcasecmp(key, "wifi_password")) {
-    size_t n = strlen(val);
-    if (n >= 8 && n <= 63) {
-      memcpy(s.wifiPassword, val, n + 1);
-      return true;
-    }
-    snprintf(err, errLen, "wifi_password must be 8 to 63 characters");
-    return false;
-  }
+  // Wi-Fi sync was removed; older cards still have this line, so it is
+  // accepted and ignored rather than logged as an error.
+  if (!strcasecmp(key, "wifi_password")) return true;
   snprintf(err, errLen, "unknown setting \"%s\"", key);
   return false;
 }
@@ -125,7 +118,4 @@ static const char SETTINGS_DEFAULT_TEXT[] =
     "idle_sleep_minutes = 5\n"
     "\n"
     "# Show the card as a USB drive when plugged into a computer: yes or no.\n"
-    "usb_drive = yes\n"
-    "\n"
-    "# Password for the recorder's Wi-Fi (PWR tap), 8 to 63 characters.\n"
-    "wifi_password = pocketrec\n";
+    "usb_drive = yes\n";

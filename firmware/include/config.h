@@ -71,9 +71,6 @@ enum MicGain : uint8_t {
 #define LED_ERR_GAP_MS       1000
 #define LED_SLEEP_MS         300      // one blink before deep sleep
 
-#define LED_WIFI_PERIOD_MS   2000     // Wi-Fi sync: two short blinks every 2 s
-#define LED_WIFI_ON_MS       60
-#define LED_WIFI_GAP_MS      140
 
 #define USB_RETRY_MS         10000    // USB drive failed to start: retry this often
 #define LED_USB_ON_MS        1000     // USB drive: slow 1 s on, 1 s off
@@ -102,17 +99,5 @@ enum MicGain : uint8_t {
 #define USB_PRODUCT          "Recorder"     // 16 characters max
 #define CPU_MHZ_USB          160
 
-// ---------------------------------------------------------------- Wi-Fi sync
-// PWR short press while idle turns on the recorder's own access point. The
-// phone joins it, gets the captive page, and saves recordings as a ZIP.
-#define WIFI_SSID_PREFIX     "PocketRec-"   // + last 4 hex digits of the MAC
-#define WIFI_AP_PASSWORD     "pocketrec"    // default; SETTINGS.TXT wifi_password (8-63 characters)
-#define WIFI_CHANNEL         6
-#define WIFI_IDLE_TIMEOUT_MS (10UL * 60UL * 1000UL)  // off after 10 min without requests
-#define CPU_MHZ_WIFI         160
-#define WIFI_TX_POWER        WIFI_POWER_11dBm  // phone is close; lower peaks on the LiPo
-#define MDNS_HOSTNAME        "pocketrec"    // http://pocketrec.local
-// Shown on the recorder's page as the place to import recordings.
-#define WEBAPP_URL           ""             // e.g. "https://pocketrec.example.com"
 
 #define SERIAL_BAUD          115200

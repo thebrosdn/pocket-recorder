@@ -62,12 +62,9 @@ int main() {
   CHECK(s.usbDrive);
   CHECK(!line(s, "usb_drive = maybe"));
 
-  // wifi password length rules, spaces inside kept
-  CHECK(!line(s, "wifi_password = short"));
-  CHECK(line(s, "wifi_password = my secret pw"));
-  CHECK(!strcmp(s.wifiPassword, "my secret pw"));
-  CHECK(!line(s, "wifi_password = 0123456789012345678901234567890123456789012345678901234567890123"));
-  CHECK(!strcmp(s.wifiPassword, "my secret pw"));
+  // wifi_password from older cards is accepted and ignored
+  CHECK(line(s, "wifi_password = pocketrec"));
+  CHECK(line(s, "wifi_password = x"));
 
   // junk
   CHECK(!line(s, "nonsense"));
@@ -81,7 +78,7 @@ int main() {
   memcpy(buf, SETTINGS_DEFAULT_TEXT, sizeof buf);
   for (char* l = strtok(buf, "\n"); l; l = strtok(nullptr, "\n")) CHECK(line(d, l));
   CHECK(d.micGainDb == 60 && d.usbDrive && d.idleSleepMinutes == 5 &&
-        fabsf(d.digitalGain - 1.0f) < 1e-6f && !strcmp(d.wifiPassword, "pocketrec"));
+        fabsf(d.digitalGain - 1.0f) < 1e-6f);
 
   printf(failures ? "%d FAILED\n" : "all settings tests passed\n", failures);
   return failures ? 1 : 0;

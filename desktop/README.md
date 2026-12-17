@@ -27,10 +27,9 @@ Run the `*-setup.exe` inside. It installs for your user only.
    Claude Code. Install Claude Code, run `claude` once in a terminal to sign in,
    then press **Test notes engine**. Anthropic API key and Ollama are the other options.
 3. Drop any audio file on the window, or get recordings off the recorder:
-   - **Card reader**: plug the microSD in. The app spots `REC####.WAV` files and
-     imports new ones automatically (turn this off in Settings).
-   - **Wi-Fi**: press PWR on the recorder, join `PocketRec-XXXX` from the PC,
-     press **From recorder Wi-Fi** in the Inbox.
+   - **USB**: plug the recorder in. Its card shows up as a drive; the app spots
+     `REC####.WAV` files and imports new ones automatically (turn this off in
+     Settings). A card reader works the same way.
 
 Each recording is copied into the library, checked by SHA-256 so nothing is
 imported twice, transcribed, then sent (as text only) to the notes engine. The

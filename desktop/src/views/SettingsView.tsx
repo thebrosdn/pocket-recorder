@@ -333,11 +333,11 @@ export default function SettingsView() {
             checked={s("import.autoCard", "true") !== "false"}
             onChange={(e) => setSetting("import.autoCard", String(e.target.checked))}
           />
-          Import new recordings automatically when the recorder's card is plugged in
+          Import new recordings automatically when the recorder is plugged in
         </label>
         <p className="mt-2 text-sm text-stone-500">
-          Over Wi-Fi: press PWR on the recorder, join the PocketRec-XXXX network on this PC, then press "From recorder Wi-Fi" in the
-          Inbox. Files stay on the card; delete them from the recorder's page when you're happy.
+          Plug the recorder in by USB and its card shows up as a drive. Files stay on the card; delete them in Explorer when
+          you're happy, then eject the drive before unplugging.
         </p>
       </Group>
 

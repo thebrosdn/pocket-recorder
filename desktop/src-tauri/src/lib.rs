@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pocketrec_core::db::{self, Page, PageSummary, Question, Recording, Segment, Task, TaskPatch};
-use pocketrec_core::device::{self, CardInfo, RemoteFile};
+use pocketrec_core::device::{self, CardInfo};
 use pocketrec_core::import::{self, ImportOutcome};
 use pocketrec_core::jobs::{JobEvent, Worker, WorkerHandle};
 use pocketrec_core::llm::{self, Provider, ProviderCheck};
@@ -447,23 +447,6 @@ fn import_card(app: AppHandle, state: State<'_, AppState>, root: String) -> Res<
     import_card_inner(&app, &state.lib, &state.worker, Path::new(&root))
 }
 
-#[tauri::command(async)]
-fn wifi_list() -> Res<Vec<RemoteFile>> {
-    device::wifi_list(device::WIFI_BASE).map_err(errs)
-}
-
-#[tauri::command(async)]
-fn wifi_import(app: AppHandle, state: State<'_, AppState>) -> Res<Vec<ImportOutcome>> {
-    let worker = state.worker.clone();
-    let out = device::wifi_import(&state.lib, device::WIFI_BASE, |name, done, total| {
-        let _ = app.emit("import-progress", ImportProgress { source: "wifi".into(), name: name.into(), done, total });
-    })
-    .map_err(errs)?;
-    let _ = app.emit("library-changed", ());
-    worker.kick();
-    Ok(out)
-}
-
 // ---------------------------------------------------------------- models and LLM
 
 #[tauri::command(async)]
@@ -801,8 +784,6 @@ pub fn run() {
             import_paths,
             scan_cards,
             import_card,
-            wifi_list,
-            wifi_import,
             list_models,
             download_model,
             install_model_file,

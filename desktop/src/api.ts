@@ -171,11 +171,6 @@ export interface CardInfo {
   newBytes: number;
 }
 
-export interface RemoteFile {
-  name: string;
-  size: number;
-}
-
 export type ImportOutcome =
   | { result: "imported"; recordingId: string; name: string }
   | { result: "duplicate"; name: string }
@@ -251,8 +246,6 @@ export const api = {
   importPaths: (paths: string[]) => invoke<ImportOutcome[]>("import_paths", { paths }),
   scanCards: () => invoke<CardInfo[]>("scan_cards"),
   importCard: (root: string) => invoke<ImportOutcome[]>("import_card", { root }),
-  wifiList: () => invoke<RemoteFile[]>("wifi_list"),
-  wifiImport: () => invoke<ImportOutcome[]>("wifi_import"),
 
   listModels: () => invoke<ModelStatus[]>("list_models"),
   downloadModel: (id: string) => invoke<void>("download_model", { id }),

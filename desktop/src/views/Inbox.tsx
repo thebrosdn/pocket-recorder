@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Download, FolderOpen, HardDrive, Wifi } from "lucide-react";
+import { Download, FolderOpen, HardDrive } from "lucide-react";
 import { api, errorText } from "../api";
 import { useApp } from "../App";
 import { dateTime, duration } from "../format";
@@ -34,19 +34,6 @@ export default function Inbox() {
     refresh();
   }
 
-  async function fromWifi() {
-    setBusy("wifi");
-    try {
-      const out = await api.wifiImport();
-      if (!out.length) toast("The recorder has nothing new.", "info");
-      reportImport(out);
-    } catch (e) {
-      toast(errorText(e), "error");
-    }
-    setBusy(null);
-    refresh();
-  }
-
   return (
     <div className="mx-auto max-w-4xl px-10 py-10">
       <div className="mb-6 flex items-end justify-between gap-4">
@@ -55,9 +42,6 @@ export default function Inbox() {
           <p className="mt-1 text-stone-500">Every recording becomes a page of notes, todos and practice questions.</p>
         </div>
         <div className="flex gap-2">
-          <button onClick={fromWifi} disabled={!!busy} className="btn">
-            <Wifi size={15} /> {busy === "wifi" ? "Downloading..." : "From recorder Wi-Fi"}
-          </button>
           <button onClick={pickFiles} className="btn-primary">
             <FolderOpen size={15} /> Import audio
           </button>
@@ -96,7 +80,7 @@ export default function Inbox() {
         <div className="rounded-2xl border-2 border-dashed border-stone-200 px-8 py-16 text-center text-stone-500">
           <p className="text-lg font-medium text-stone-700">No recordings yet</p>
           <p className="mx-auto mt-2 max-w-md">
-            Put the recorder's microSD card in a card reader, join its Wi-Fi and press "From recorder Wi-Fi", or drop
+            Plug the recorder into this PC by USB (it shows up as a drive) and its new recordings appear here, or drop
             any audio file (a phone memo works) onto this window.
           </p>
         </div>

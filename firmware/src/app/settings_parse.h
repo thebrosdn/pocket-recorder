@@ -17,6 +17,7 @@ struct Settings {
   float digitalGain = 1.0f;    // 0.25 .. 16
   int idleSleepMinutes = 5;    // 0 = never, max 240
   bool usbDrive = true;
+  int bassBoostDb = 4;         // low shelf, 0 .. 12 dB
   int batteryMah = 1250;       // LiPo capacity, 100 .. 10000
 };
 
@@ -95,6 +96,11 @@ inline bool parseLine(Settings& s, const char* line, char* err, size_t errLen) {
     snprintf(err, errLen, "usb_drive must be yes or no");
     return false;
   }
+  if (!strcasecmp(key, "bass_boost")) {
+    if (parseInt(val, 0, 12, s.bassBoostDb)) return true;
+    snprintf(err, errLen, "bass_boost must be 0 to 12");
+    return false;
+  }
   if (!strcasecmp(key, "battery_mah")) {
     if (parseInt(val, 100, 10000, s.batteryMah)) return true;
     snprintf(err, errLen, "battery_mah must be 100 to 10000");
@@ -119,6 +125,9 @@ static const char SETTINGS_DEFAULT_TEXT[] =
     "\n"
     "# Extra gain applied in software, 0.25 to 16. 1.0 = none.\n"
     "digital_gain = 1.0\n"
+    "\n"
+    "# Bass boost in dB below ~220 Hz, 0 to 12. Makes the small mic sound less thin.\n"
+    "bass_boost = 4\n"
     "\n"
     "# Minutes idle before deep sleep. 0 = never.\n"
     "idle_sleep_minutes = 5\n"

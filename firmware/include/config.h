@@ -43,9 +43,10 @@ enum MicGain : uint8_t {
 
 // ---------------------------------------------------------------- audio
 #define SAMPLE_RATE_HZ   16000   // output WAV rate, what Whisper wants
-#define ADC_OVERSAMPLE   4       // ADC runs at SAMPLE_RATE_HZ * this; samples are averaged
+#define ADC_OVERSAMPLE   4       // ADC runs at SAMPLE_RATE_HZ * this; FIR low pass, then decimate
 #define ADC_CHANNEL_NUM  5       // ADC1_CH5 = GPIO6 (D5)
 #define HPF_CUTOFF_HZ    30.0f   // one-pole DC-removal high pass
+#define BASS_BOOST_DB    4       // default low shelf below ~220 Hz (SETTINGS.TXT bass_boost)
 #define DIGITAL_GAIN     1.0f    // default linear gain after the high pass (SETTINGS.TXT: digital_gain)
 #define LIMITER_KNEE     24000   // soft limiter starts compressing above this (int16 scale)
 #define ADC_WARMUP_MS    150     // discard this much audio after the ADC starts

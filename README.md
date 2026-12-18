@@ -75,6 +75,7 @@ is remounted. Bad lines are skipped and noted in `SYSTEM.LOG`.
 |---|---|---|
 | `mic_gain` | 60 | 40, 50 or 60 dB (MAX9814 maximum gain) |
 | `digital_gain` | 1.0 | 0.25 to 16 |
+| `bass_boost` | 4 | 0 to 12 dB below ~220 Hz (less thin sound) |
 | `idle_sleep_minutes` | 5 | 0 (never) to 240 |
 | `usb_drive` | yes | yes or no |
 | `battery_mah` | 1250 | 100 to 10000 (LiPo size, for the battery estimate) |
@@ -104,8 +105,8 @@ files whose header was never finalised.
 
 ### How recording works
 
-The continuous ADC driver samples GPIO5 at 64 kHz. A sampler task averages each 4 samples
-down to 16 kHz, removes the DC bias with a 30 Hz high pass, applies the optional digital
+The continuous ADC driver samples GPIO5 at 64 kHz. A sampler task low-pass filters (48-tap FIR at 7 kHz) and
+decimates to 16 kHz, adds a gentle bass shelf, removes the DC bias with a 30 Hz high pass, applies the optional digital
 gain, and soft-limits peaks above 24000 so loud close speech never hard-clips. Samples go
 through a 256 KB stream buffer in PSRAM (about 8 s of audio) to a writer task that writes
 16 KB blocks to the card. A slow SD write can't stall sampling; if the buffer ever

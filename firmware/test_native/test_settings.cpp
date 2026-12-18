@@ -62,6 +62,10 @@ int main() {
   CHECK(s.usbDrive);
   CHECK(!line(s, "usb_drive = maybe"));
 
+  // bass boost
+  CHECK(line(s, "bass_boost = 6") && s.bassBoostDb == 6);
+  CHECK(!line(s, "bass_boost = 20"));
+
   // battery size
   CHECK(line(s, "battery_mah = 1250"));
   CHECK(s.batteryMah == 1250);
@@ -84,7 +88,7 @@ int main() {
   memcpy(buf, SETTINGS_DEFAULT_TEXT, sizeof buf);
   for (char* l = strtok(buf, "\n"); l; l = strtok(nullptr, "\n")) CHECK(line(d, l));
   CHECK(d.micGainDb == 60 && d.usbDrive && d.idleSleepMinutes == 5 &&
-        fabsf(d.digitalGain - 1.0f) < 1e-6f && d.batteryMah == 1250);
+        fabsf(d.digitalGain - 1.0f) < 1e-6f && d.batteryMah == 1250 && d.bassBoostDb == 4);
 
   printf(failures ? "%d FAILED\n" : "all settings tests passed\n", failures);
   return failures ? 1 : 0;

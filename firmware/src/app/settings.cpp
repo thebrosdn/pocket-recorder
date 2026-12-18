@@ -16,6 +16,7 @@ Settings makeDefaults() {
   s.digitalGain = DIGITAL_GAIN;
   s.idleSleepMinutes = IDLE_TIMEOUT_MIN;
   s.batteryMah = BATTERY_MAH;
+  s.bassBoostDb = BASS_BOOST_DB;
   return s;
 }
 
@@ -50,8 +51,8 @@ void load() {
       evlog::log("settings: line %d ignored: %s", lineNo, err);
   }
   f.close();
-  evlog::log("settings: mic %d dB, gain %.2f, sleep %d min, usb drive %s, battery %d mAh",
-              g_settings.micGainDb, g_settings.digitalGain, g_settings.idleSleepMinutes,
+  evlog::log("settings: mic %d dB, gain %.2f, bass +%d dB, sleep %d min, usb drive %s, battery %d mAh",
+              g_settings.micGainDb, g_settings.digitalGain, g_settings.bassBoostDb, g_settings.idleSleepMinutes,
               g_settings.usbDrive ? "on" : "off", g_settings.batteryMah);
 }
 

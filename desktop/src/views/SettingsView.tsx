@@ -409,7 +409,6 @@ function AccountSync() {
   const [url, setUrl] = useState(DEFAULT_SYNC_URL);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [code, setCode] = useState("");
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -431,9 +430,8 @@ function AccountSync() {
     setBusy(true);
     setError(null);
     try {
-      setStatus(await api.syncLogin(url, email, password, mode === "signup" ? code : null, mode === "signup"));
+      setStatus(await api.syncLogin(url, email, password, null, mode === "signup"));
       setPassword("");
-      setCode("");
       toast(mode === "signup" ? "Account created. Syncing now." : "Signed in. Syncing now.", "success");
     } catch (err) {
       setError(errorText(err));
@@ -501,11 +499,6 @@ function AccountSync() {
             required
           />
         </Field>
-        {mode === "signup" && (
-          <Field label="Sign-up code" hint="The code set on your sync server, so strangers can't make accounts.">
-            <input className="input" value={code} onChange={(e) => setCode(e.target.value)} required />
-          </Field>
-        )}
         <details className="mt-4 text-sm" open={!url}>
           <summary className="cursor-pointer text-stone-500">Sync server</summary>
           <Field label="Server address" hint="Your Cloudflare Worker, for example https://pocketrec-sync.you.workers.dev">

@@ -27,7 +27,7 @@ function Item({ active, icon, label, onClick, badge }: {
 }
 
 export default function Sidebar() {
-  const { route, go, recordings, pages, categories, refresh, toast } = useApp();
+  const { route, go, recordings, pages, categories, refresh, toast, cards } = useApp();
   const busy = recordings.filter((r) => r.status !== "ready" && r.status !== "error").length;
   const openPage = route.view === "page" ? route.pageId : null;
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
@@ -196,6 +196,13 @@ export default function Sidebar() {
       </div>
 
       <div className="border-t border-stone-200 p-2">
+        <div
+          className="flex items-center gap-2 px-2 py-1.5 text-sm text-stone-600"
+          title={cards.length ? `Recorder plugged in at ${cards.map((c) => c.root).join(", ")}` : "Plug the recorder in over USB to import recordings"}
+        >
+          <span className={`h-2 w-2 shrink-0 rounded-full ${cards.length ? "bg-emerald-500" : "bg-stone-300"}`} />
+          {cards.length ? `Recorder connected (${cards[0].root.replace(/[\\/]+$/, "")})` : "Recorder not connected"}
+        </div>
         <Item active={route.view === "settings"} icon={<Settings size={16} />} label="Settings" onClick={() => go({ view: "settings" })} />
       </div>
     </aside>

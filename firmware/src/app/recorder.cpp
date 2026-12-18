@@ -3,12 +3,15 @@
 #include <Arduino.h>
 #include <esp_adc/adc_continuous.h>
 #include <esp_heap_caps.h>
+#include <SD.h>
+#include <freertos/queue.h>
 #include <freertos/stream_buffer.h>
 
 #include <atomic>
 #include <cmath>
 
 #include "config.h"
+#include "settings.h"
 #include "storage.h"
 
 namespace recorder {
@@ -27,29 +30,103 @@ SemaphoreHandle_t g_samplerIdle = nullptr, g_writerIdle = nullptr;
 uint8_t* g_writeBuf = nullptr;
 
 File g_file;
+char g_markPath[20];
+QueueHandle_t g_marks = nullptr;  // bookmark times in seconds (float)
+uint16_t g_markCount = 0;
+uint32_t g_maxDataBytes = 0;
+float g_digitalGain = DIGITAL_GAIN;
 bool g_recording = false;
 std::atomic<bool> g_run{false};           // sampler keeps sampling while true
 std::atomic<bool> g_samplerDone{false};   // sampler stopped, writer may drain and exit
 std::atomic<bool> g_writeError{false};
+std::atomic<bool> g_cardFull{false};
+std::atomic<uint32_t> g_sentSamples{0};  // samples queued for the file = its timeline
 std::atomic<uint32_t> g_dataBytes{0};
 std::atomic<uint32_t> g_dropped{0};
 std::atomic<uint32_t> g_produced{0};
 uint32_t g_startMs = 0;
 
-// ---- DSP: oversample average -> one-pole high pass -> gain -> soft limit
+// ---- DSP: FIR low pass + decimate -> one-pole high pass -> bass shelf ->
+// gain -> soft limit
+//
+// The decimator used to be a plain 4-sample average, which lets ADC hiss
+// between 8 and 32 kHz fold down into the audio and makes it sound thin and
+// harsh. A windowed-sinc low pass (cut at 7 kHz) removes it before decimating.
+constexpr int FIR_TAPS = 48;
+constexpr float FIR_CUTOFF_HZ = 7000.0f;
+constexpr float BASS_SHELF_HZ = 220.0f;
+
 struct Dsp {
   float a = 0;
   float prevX = 0, prevY = 0;
   bool primed = false;
-  uint32_t acc = 0;
-  uint8_t accN = 0;
+  float fir[FIR_TAPS];
+  float ring[FIR_TAPS];
+  uint8_t pos = 0, phase = 0;
+  // low shelf biquad (RBJ cookbook), transposed direct form II
+  float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
+
+  void designFir() {
+    const float fs = float(SAMPLE_RATE_HZ * ADC_OVERSAMPLE);
+    const float fc = FIR_CUTOFF_HZ / fs;
+    float sum = 0;
+    for (int i = 0; i < FIR_TAPS; i++) {
+      float m = i - (FIR_TAPS - 1) / 2.0f;
+      float sinc = m == 0 ? 2 * fc : sinf(2 * float(M_PI) * fc * m) / (float(M_PI) * m);
+      float w = 0.42f - 0.5f * cosf(2 * float(M_PI) * i / (FIR_TAPS - 1)) +
+                0.08f * cosf(4 * float(M_PI) * i / (FIR_TAPS - 1));  // Blackman
+      fir[i] = sinc * w;
+      sum += fir[i];
+    }
+    for (float& c : fir) c /= sum;  // unity gain at DC
+  }
+
+  void designShelf(float gainDb) {
+    if (gainDb <= 0) {
+      b0 = 1, b1 = b2 = a1 = a2 = 0;
+      return;
+    }
+    const float A = powf(10.0f, gainDb / 40.0f);
+    const float w0 = 2 * float(M_PI) * BASS_SHELF_HZ / SAMPLE_RATE_HZ;
+    const float cw = cosf(w0), sw = sinf(w0);
+    const float alpha = sw / 2 * sqrtf(2.0f);  // shelf slope S = 1
+    const float sA = 2 * sqrtf(A) * alpha;
+    const float a0 = (A + 1) + (A - 1) * cw + sA;
+    b0 = A * ((A + 1) - (A - 1) * cw + sA) / a0;
+    b1 = 2 * A * ((A - 1) - (A + 1) * cw) / a0;
+    b2 = A * ((A + 1) - (A - 1) * cw - sA) / a0;
+    a1 = -2 * ((A - 1) + (A + 1) * cw) / a0;
+    a2 = ((A + 1) + (A - 1) * cw - sA) / a0;
+  }
 
   void reset() {
     float dt = 1.0f / SAMPLE_RATE_HZ;
     float rc = 1.0f / (2.0f * float(M_PI) * HPF_CUTOFF_HZ);
     a = rc / (rc + dt);
     primed = false;
-    acc = accN = 0;
+    designFir();
+    designShelf(float(settings::get().bassBoostDb));
+    z1 = z2 = 0;
+    pos = phase = 0;
+    for (float& r : ring) r = -1;  // filled with the first sample
+  }
+
+  // Takes one ADC sample; returns true and sets `x` every ADC_OVERSAMPLE-th.
+  bool decimate(float in, float& x) {
+    if (ring[0] < 0)
+      for (float& r : ring) r = in;
+    ring[pos] = in;
+    pos = (pos + 1) % FIR_TAPS;
+    if (++phase < ADC_OVERSAMPLE) return false;
+    phase = 0;
+    float y = 0;
+    int k = pos;
+    for (int i = 0; i < FIR_TAPS; i++) {
+      y += fir[i] * ring[k];
+      if (++k == FIR_TAPS) k = 0;
+    }
+    x = y;
+    return true;
   }
 
   int16_t process(float x) {
@@ -62,7 +139,12 @@ struct Dsp {
     prevX = x;
     prevY = y;
 
-    y *= DIGITAL_GAIN;
+    float s = b0 * y + z1;  // bass shelf
+    z1 = b1 * y - a1 * s + z2;
+    z2 = b2 * y - a2 * s;
+    y = s;
+
+    y *= g_digitalGain;
     float mag = fabsf(y);
     if (mag > LIMITER_KNEE) {
       // Compress the excess so the output approaches but never hits 32767.
@@ -81,11 +163,9 @@ size_t convertFrame(const uint8_t* raw, uint32_t len, int16_t* out) {
   for (uint32_t i = 0; i + SOC_ADC_DIGI_RESULT_BYTES <= len; i += SOC_ADC_DIGI_RESULT_BYTES) {
     auto* p = reinterpret_cast<const adc_digi_output_data_t*>(raw + i);
     if (p->type2.unit != 0 || p->type2.channel != ADC_CHANNEL_NUM) continue;
-    g_dsp.acc += p->type2.data;
-    if (++g_dsp.accN < ADC_OVERSAMPLE) continue;
-    // 12-bit average scaled to 16-bit range; the high pass removes the bias.
-    float x = float(g_dsp.acc) * (16.0f / ADC_OVERSAMPLE);
-    g_dsp.acc = g_dsp.accN = 0;
+    float x;
+    // 12-bit samples scaled to 16-bit range; the high pass removes the bias.
+    if (!g_dsp.decimate(float(p->type2.data) * 16.0f, x)) continue;
     out[n++] = g_dsp.process(x);
   }
   return n;
@@ -121,11 +201,27 @@ void samplerTask(void*) {
         continue;
       }
       xStreamBufferSend(g_stream, src, bytes, 0);
+      g_sentSamples += n;
     }
 
     adc_continuous_stop(g_adc);
     xSemaphoreGive(g_samplerIdle);
   }
+}
+
+// Appends queued bookmarks to the .MRK file, one time in seconds per line.
+// The file is opened per batch so a power loss never leaves it unsaved.
+void writeMarks() {
+  float t;
+  if (!uxQueueMessagesWaiting(g_marks)) return;
+  File m = SD.open(g_markPath, FILE_APPEND);
+  while (xQueueReceive(g_marks, &t, 0) == pdTRUE) {
+    if (m) {
+      m.printf("%.1f\n", t);
+      g_markCount++;
+    }
+  }
+  if (m) m.close();
 }
 
 void writerTask(void*) {
@@ -138,7 +234,11 @@ void writerTask(void*) {
       size_t avail = xStreamBufferBytesAvailable(g_stream);
       if (avail >= SD_WRITE_CHUNK || (draining && avail)) {
         size_t n = xStreamBufferReceive(g_stream, g_writeBuf, SD_WRITE_CHUNK, 0);
-        if (!g_writeError) {
+        if (!g_writeError && !g_cardFull) {
+          if (g_dataBytes + n > g_maxDataBytes) {
+            n = g_maxDataBytes - g_dataBytes;  // fill exactly to the limit
+            g_cardFull = true;
+          }
           size_t w = g_file.write(g_writeBuf, n);
           g_dataBytes += w;
           if (w != n) g_writeError = true;
@@ -148,8 +248,9 @@ void writerTask(void*) {
       } else {
         vTaskDelay(pdMS_TO_TICKS(20));
       }
+      writeMarks();
 
-      if (!draining && !g_writeError && millis() - lastHeader >= HEADER_UPDATE_MS) {
+      if (!draining && !g_writeError && !g_cardFull && millis() - lastHeader >= HEADER_UPDATE_MS) {
         if (!storage::writeWavHeader(g_file, g_dataBytes)) g_writeError = true;
         lastHeader = millis();
       }
@@ -161,19 +262,21 @@ void writerTask(void*) {
 }  // namespace
 
 void applyMicGain() {
-  pinMode(MIC_AR, INPUT);  // A/R stays floating: 1:4000 attack/release
+  // Mic power and ground share D3/D2 with jumper wires: never drive them.
+  pinMode(MIC_GND_PIN, INPUT);
+  pinMode(MIC_VDD_PIN, INPUT);
 #if MIC_GAIN_PIN_USABLE
-  switch (MIC_GAIN_MODE) {
-    case MIC_GAIN_60DB:
-      pinMode(MIC_GAIN, INPUT);
-      break;
-    case MIC_GAIN_50DB:
+  switch (settings::get().micGainDb) {
+    case 50:
       pinMode(MIC_GAIN, OUTPUT);
       digitalWrite(MIC_GAIN, LOW);
       break;
-    case MIC_GAIN_40DB:
+    case 40:
       pinMode(MIC_GAIN, OUTPUT);
       digitalWrite(MIC_GAIN, HIGH);
+      break;
+    default:  // 60 dB: floating
+      pinMode(MIC_GAIN, INPUT);
       break;
   }
 #endif
@@ -215,6 +318,7 @@ bool begin() {
     return false;
   }
 
+  g_marks = xQueueCreate(MARK_QUEUE_LEN, sizeof(float));
   g_samplerIdle = xSemaphoreCreateBinary();
   g_writerIdle = xSemaphoreCreateBinary();
   // Sampler on core 0 (radios are off, so it is free); writer next to loop().
@@ -223,13 +327,20 @@ bool begin() {
   return true;
 }
 
-bool start(File f) {
+bool start(File f, const char* path, uint32_t maxDataBytes) {
   if (g_recording || !g_adc) return false;
   g_file = f;
+  storage::markPathFor(path, g_markPath, sizeof g_markPath);
+  xQueueReset(g_marks);
+  g_markCount = 0;
+  g_maxDataBytes = maxDataBytes & ~1UL;  // whole 16-bit samples
+  g_digitalGain = settings::get().digitalGain;
   g_dataBytes = 0;
   g_dropped = 0;
   g_produced = 0;
+  g_sentSamples = 0;
   g_writeError = false;
+  g_cardFull = false;
   g_samplerDone = false;
   xStreamBufferReset(g_stream);
   g_startMs = millis();
@@ -252,17 +363,27 @@ Stats stop() {
 
   if (!g_writeError && !storage::writeWavHeader(g_file, g_dataBytes)) g_writeError = true;
   g_file.close();
+  writeMarks();  // anything queued after the writer's last pass
   g_recording = false;
 
   uint32_t ms = millis() - g_startMs;
   s.dataBytes = g_dataBytes;
   s.droppedSamples = g_dropped;
   s.measuredRateHz = ms ? g_produced * 1000.0f / ms : 0;
+  s.marks = g_markCount;
   s.writeError = g_writeError;
+  s.cardFull = g_cardFull;
   return s;
 }
 
+float mark() {
+  if (!g_recording) return -1;
+  float t = float(g_sentSamples) / SAMPLE_RATE_HZ;
+  if (xQueueSend(g_marks, &t, 0) != pdTRUE) return -1;
+  return t;
+}
+
 bool recording() { return g_recording; }
-bool failed() { return g_writeError; }
+bool failed() { return g_writeError || g_cardFull; }
 
 }  // namespace recorder

@@ -122,9 +122,9 @@ async function renderHome(): Promise<void> {
       list.innerHTML = `<li class="empty">
         <b>No recordings yet</b>
         <ol>
-          <li>On the recorder, press <b>PWR</b> once. The LED double-blinks.</li>
-          <li>On your phone, join the <b>PocketRec</b> Wi-Fi.</li>
-          <li>Follow the recorder's page to save a ZIP, then come back here and tap <b>Import</b>.</li>
+          <li>Plug the recorder into a computer. Its card shows up as a drive.</li>
+          <li>Copy the <b>REC####.WAV</b> files to your phone.</li>
+          <li>Come back here, tap <b>Import</b> and pick them.</li>
         </ol></li>`;
       return;
     }

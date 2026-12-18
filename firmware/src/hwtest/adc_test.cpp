@@ -43,7 +43,8 @@ void collect(Window& w, uint32_t ms) {
 void setup() {
   Serial.begin(SERIAL_BAUD);
   delay(3000);
-  pinMode(MIC_AR, INPUT);
+  pinMode(MIC_GND_PIN, INPUT);
+  pinMode(MIC_VDD_PIN, INPUT);
   pinMode(MIC_GAIN, INPUT);  // 60 dB
 
   adc_continuous_handle_cfg_t hcfg = {};

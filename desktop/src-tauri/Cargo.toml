@@ -1,0 +1,30 @@
+[package]
+name = "pocketrec-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "PocketRecorder Desktop"
+
+[lib]
+name = "pocketrec_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+default = []
+vulkan = ["pocketrec-core/vulkan"]
+cuda = ["pocketrec-core/cuda"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow = "1"
+env_logger = "0.11"
+log = "0.4"
+pocketrec-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-updater = "2"

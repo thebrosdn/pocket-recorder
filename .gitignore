@@ -8,3 +8,7 @@ __pycache__/
 *.WAV
 webapp/node_modules/
 webapp/dist/
+desktop/node_modules/
+desktop/dist/
+desktop/target/
+desktop/src-tauri/gen/

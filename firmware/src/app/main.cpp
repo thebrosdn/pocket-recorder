@@ -13,6 +13,7 @@
 //   any tap, dark screen   only lights the screen, so a knock in a pocket can't
 //                          stop a recording (PWR still drops its bookmark)
 //   PWR tap, idle          Wi-Fi sync on / off
+//   plugged in to charge   Wi-Fi sync on for ten minutes, also from sleep
 //   recording stopped      Wi-Fi sync on for two minutes, if it is set up
 //
 // Everything runs from loop() except audio: the sampler and writer tasks in
@@ -81,14 +82,43 @@ bool wakesScreen(uint32_t now) {
   return dark;
 }
 
+bool g_plugged = false;      // USB power, from a computer or a wall charger
+bool g_syncPending = false;  // plugged in: sync once PLUG_SETTLE_MS have passed
+uint32_t g_pluggedAt = 0;
+
+int vbatPinMv() {
+  uint32_t sum = 0;
+  for (int i = 0; i < 16; i++) sum += analogReadMilliVolts(PIN_VBAT);
+  return sum / 16;
+}
+
+bool usbPower() { return vbatPinMv() > VBUS_PRESENT_MV; }
+
+// The mic has the ADC while recording, so a cable plugged in then is noticed
+// when the recording stops.
+void checkCharger(uint32_t now) {
+  static uint32_t last = 0;
+  static bool previous = false;
+  if (recorder::recording() || now - last < PLUG_CHECK_MS) return;
+  last = now;
+  bool power = usbPower();
+  bool steady = power == previous;  // two readings in a row must agree
+  previous = power;
+  if (!steady || power == g_plugged) return;
+  g_plugged = g_syncPending = power;
+  g_pluggedAt = g_lastActivity = now;
+  evlog::log(power ? "usb power on" : "usb power off");
+  if (power) notify("Charging");
+}
+
 void readBattery(uint32_t now, bool force) {
   static uint32_t last = 0;
   static bool known = false;
-  if (recorder::recording() || (!force && known && now - last < VBAT_READ_MS)) return;
+  if (recorder::recording() || g_plugged || (!force && known && now - last < VBAT_READ_MS)) return;
   last = now;
-  uint32_t sum = 0;
-  for (int i = 0; i < 16; i++) sum += analogReadMilliVolts(PIN_VBAT);
-  int mv = int(sum / 16 * VBAT_DIVIDER);
+  int pin = vbatPinMv();
+  if (pin > VBUS_PRESENT_MV) return;  // just plugged in
+  int mv = int(pin * VBAT_DIVIDER);
   if (mv < 2500 || mv > 4600) return;  // not a battery: keep the last good figure
   int pct = ui::lipoPercent(mv);
   if (known && abs(pct - battery_est::percent()) < 2) return;  // ignore jitter
@@ -101,6 +131,7 @@ void drawScreen(uint32_t now) {
   if (!screen::due(now)) return;
   screen::View v;
   v.batteryPercent = battery_est::percent();
+  v.charging = g_plugged;
   v.freeBytes = g_freeBytes;
   v.detail = wifisync::detail();
   if (recorder::recording()) {
@@ -259,6 +290,32 @@ void stopUsbDrive() {
   evlog::log("usb drive off%s", g_sdOk ? "" : ", card missing");
 }
 
+// Sets the wake sources and sleeps. Everything else must be off already.
+[[noreturn]] void deepSleep() {
+  // Either button wakes. The pull-ups live in the RTC domain, so keep it powered.
+  esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
+  for (gpio_num_t pin : {(gpio_num_t)PIN_REC, (gpio_num_t)PIN_PWR}) {
+    rtc_gpio_init(pin);
+    rtc_gpio_set_direction(pin, RTC_GPIO_MODE_INPUT_ONLY);
+    rtc_gpio_pullup_en(pin);
+    rtc_gpio_pulldown_dis(pin);
+  }
+  esp_sleep_enable_ext1_wakeup(WAKE_PINS_MASK, ESP_EXT1_WAKEUP_ANY_LOW);
+#ifdef BOARD_V5
+  // Plugging in wakes it too. If it is plugged in already, wake on unplugging
+  // instead; setup() then goes straight back to sleep, ready for the next time.
+  bool power = usbPower();
+  gpio_num_t pin = (gpio_num_t)PIN_VBAT;
+  rtc_gpio_init(pin);
+  rtc_gpio_set_direction(pin, RTC_GPIO_MODE_INPUT_ONLY);
+  rtc_gpio_pullup_dis(pin);
+  rtc_gpio_pulldown_dis(pin);
+  esp_sleep_enable_ext0_wakeup(pin, power ? 0 : 1);
+#endif
+  Serial.flush();
+  esp_deep_sleep_start();
+}
+
 [[noreturn]] void goToSleep(const char* why) {
   if (recorder::recording()) stopRecording();
 #ifdef BOARD_V5
@@ -281,18 +338,8 @@ void stopUsbDrive() {
   while (digitalRead(PIN_PWR) == LOW || digitalRead(PIN_REC) == LOW) delay(10);
   delay(DEBOUNCE_MS);
 
-  // Either button wakes. The pull-ups live in the RTC domain, so keep it powered.
-  esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
-  for (gpio_num_t pin : {(gpio_num_t)PIN_REC, (gpio_num_t)PIN_PWR}) {
-    rtc_gpio_init(pin);
-    rtc_gpio_set_direction(pin, RTC_GPIO_MODE_INPUT_ONLY);
-    rtc_gpio_pullup_en(pin);
-    rtc_gpio_pulldown_dis(pin);
-  }
-  esp_sleep_enable_ext1_wakeup(WAKE_PINS_MASK, ESP_EXT1_WAKEUP_ANY_LOW);
   battery_est::beforeSleep();
-  Serial.flush();
-  esp_deep_sleep_start();
+  deepSleep();
 }
 
 const char* wakeReason() {
@@ -301,7 +348,11 @@ const char* wakeReason() {
     uint64_t pins = esp_sleep_get_ext1_wakeup_status();
     return pins & (1ULL << PIN_REC) ? "REC" : "PWR";
   }
+#ifdef BOARD_V5
+  if (causes & BIT(ESP_SLEEP_WAKEUP_EXT0)) return "charger";
+#else
   if (causes & BIT(ESP_SLEEP_WAKEUP_EXT0)) return "PWR";
+#endif
   return causes ? "other" : "power on or reset";
 }
 
@@ -324,6 +375,10 @@ void setup() {
   setCpuFrequencyMhz(CPU_MHZ_IDLE);
   // The radio stays off, except for Wi-Fi sync on v5.
 #ifdef BOARD_V5
+  rtc_gpio_deinit((gpio_num_t)PIN_VBAT);
+  analogSetPinAttenuation(PIN_VBAT, ADC_2_5db);  // finest range for 0.5 to 0.8 V
+  if ((esp_sleep_get_wakeup_causes() & BIT(ESP_SLEEP_WAKEUP_EXT0)) && !usbPower())
+    deepSleep();  // only unplugged: nothing to do
   pinMode(PIN_MIC_POWER, OUTPUT);
   digitalWrite(PIN_MIC_POWER, HIGH);
   bool haveScreen = screen::begin();
@@ -419,6 +474,14 @@ void loop() {
   if (recorder::recording()) g_lastActivity = now;
 
 #ifdef BOARD_V5
+  // ---- plugged in to charge: sync, unless a computer gets the USB drive
+  checkCharger(now);
+  if (g_syncPending && !recorder::recording() && now - g_pluggedAt >= PLUG_SETTLE_MS) {
+    g_syncPending = false;
+    bool drive = usbdisk::active() || (usbdisk::hostConnected() && settings::get().usbDrive);
+    if (!drive && wifisync::configured()) startWifi(WIFI_CHARGE_WINDOW_MS);
+  }
+
   // ---- Wi-Fi sync; a computer on the cable takes over from it
   if (wifisync::active()) {
     bool usbTakesOver = usbdisk::hostConnected() && !usbdisk::ejected() && settings::get().usbDrive;
@@ -443,8 +506,12 @@ void loop() {
   }
 
   // ---- battery estimate (a computer on the cable charges the LiPo)
+  bool charging = host;
+#ifdef BOARD_V5
+  charging |= g_plugged;
+#endif
   battery_est::update(recorder::recording() ? battery_est::RECORDING
-                      : host                ? battery_est::CHARGING
+                      : charging            ? battery_est::CHARGING
                                             : battery_est::IDLE);
 
   // ---- idle sleep

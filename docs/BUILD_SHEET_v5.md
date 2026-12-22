@@ -18,7 +18,10 @@ Board: 36 x 66 mm, 2 layers, 1.6 mm. Everything is hand-soldered. **Not built or
 | C3 / C4 | 100 nF / 10 nF 1206 | |
 | R1 | 10k 1206 | Always fit |
 | R2 | 4.7k 1206 | **Only with a cell rated for 1C (500 mA) charging** |
-| R3, R4 | 220k 1206 | Battery reading |
+| R3 | 1M 1206 | Battery reading |
+| R4 | 220k 1206 | Battery reading |
+| R6 | 120k 1206 | Charger sensing |
+| D1 | 1N4148W diode, SOD-123 | Charger sensing. The stripe goes toward the right edge of the board |
 | R5 | 1k 1206 | Mic filter |
 | SW1, SW2 | 6 x 6 mm through-hole buttons | Same as v4 |
 | Cell | 500 mAh protected LiPo (503035), up to 29 x 35.8 x 5 mm | Check its datasheet for max charge current |
@@ -28,7 +31,7 @@ Board: 36 x 66 mm, 2 layers, 1.6 mm. Everything is hand-soldered. **Not built or
 |---|---|---|---|
 | D0 | 1 | REC button | same |
 | D1 | 2 | PWR button | same |
-| D2 | 3 | Battery voltage, halved | mic ground |
+| D2 | 3 | Battery voltage (x 0.18), and above 2.5 V when USB power is present | mic ground |
 | D3 | 4 | Mic audio | mic power |
 | D4 | 5 | Screen SDA | mic gain |
 | D5 | 6 | Screen SCL | mic audio |
@@ -39,6 +42,8 @@ Board: 36 x 66 mm, 2 layers, 1.6 mm. Everything is hand-soldered. **Not built or
 **Do not run the v4 firmware on this board.** It has no screen support and reads the mic from the wrong pin. The mic's AR pin is left unconnected on purpose.
 
 ## Charging
+Plugging in, to a computer or a wall charger, also wakes the recorder so it can start syncing. D1 and R6 do that.
+
 The new charger works alongside the XIAO's own (about 110 mA by its schematic).
 
 | Fitted | Total current | 500 mAh from empty (estimate) |
@@ -50,12 +55,12 @@ The new charger works alongside the XIAO's own (about 110 mA by its schematic).
 
 ## Solder order
 1. U1 first: line up pin 1 with the white mark at top left. Tack one corner, check it, then do the rest. Heat the metal pad from the back through the small holes with plenty of flux.
-2. C1, C2, R1 (and R2 if allowed), then R3, R4, C3, R5, C4.
+2. C1, C2, R1 (and R2 if allowed), then R3, R4, C3, R5, C4, and R6 and D1 to the right of the screen.
 3. OLED jumpers, if they need swapping.
 4. XIAO: solder short bare wires to its BAT+ and BAT- pads first. **Check the labels on the XIAO itself**: BAT+ goes through hole B+, BAT- through B-. Then fit the XIAO on pins, or flat using the side pads.
 5. Mic, with the capsule facing you. The board label and mic label must match at every pin.
 6. Trim every pin on the back flush and cover them with Kapton tape. The battery sits right next to them.
 7. Buttons, then the screen.
-8. Test on USB with no battery. With the meter, 5V to GND and 3V3 to GND must not beep before you plug in.
-9. Cell last: feed its wires through the two plain holes, then solder + and - at CELL. The holes take the strain off the joints.
+8. Test on USB with no battery. With the meter, 5V to GND and 3V3 to GND must not beep before you plug in. The D2 pin should read above 2.5 V while plugged in.
+9. Cell last: feed its wires through the two plain holes, then solder + and - at CELL. The holes take the strain off the joints. Now unplug USB: D2 must drop below 0.8 V. If it doesn't, check D1's direction and the R3, R4 and R6 values.
 10. Clip on the Wi-Fi antenna and stick it to the inside of the plastic case, away from the battery.

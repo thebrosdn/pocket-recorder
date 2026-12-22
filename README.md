@@ -111,7 +111,7 @@ board or the other way round. Parts, pins and soldering order are in
 
 | Step | Command | What to check |
 |---|---|---|
-| First power-up | `pio run -e test_v5 -t upload` | Screen shows buttons, mic level, battery volts and card size |
+| First power-up | `pio run -e test_v5 -t upload` | Screen shows buttons, mic level, battery volts (USB power while plugged in) and card size |
 | Recorder | `pio run -e recorder_v5 -t upload` | Record, sync, listen |
 
 Everything above still applies, with these differences:
@@ -120,20 +120,21 @@ Everything above still applies, with these differences:
   on the card, bookmarks and battery. It turns off after 10 s and any button lights it.
 - When the screen is dark, REC only lights it, so a knock in a pocket can't stop a
   recording: press again to act. PWR still saves a bookmark on the first press.
-- The battery level is measured, except during a recording, when it is counted down.
+- The battery level is measured, except during a recording, when it is counted down, and
+  on USB power, when the screen shows CHG.
   A 500 mAh battery is assumed (`battery_mah`).
 - The mic is switched off while the recorder sleeps.
 
 **Wi-Fi sync.** Plug into a computer once and fill in `home_wifi_name` and
 `home_wifi_password` in `SETTINGS.TXT` (2.4 GHz networks only), then eject. The recorder
-then joins that network for two minutes after each recording, and when you tap PWR while
-idle (ten minutes; tap again to stop). Open <http://pocketrec.local/>, or the address on
+then joins that network when you plug it in to charge, even from sleep (ten minutes), for two
+minutes after each recording, and when you tap PWR while idle (ten minutes; tap again to
+stop). On a computer it becomes a USB drive instead. Open <http://pocketrec.local/>, or the address on
 the screen, and sign in as `recorder` with the `sync_key` from `SETTINGS.TXT`. Files can be
 downloaded, never changed or deleted. Pressing REC stops a transfer and starts recording.
 
 The Wi-Fi password sits in plain text on the card, and the page is plain HTTP, so use it
-only on a network you trust. The recorder can't tell when it is on a wall charger, so it
-doesn't start syncing by itself then.
+only on a network you trust.
 
 | Address | Returns |
 |---|---|

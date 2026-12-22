@@ -22,13 +22,14 @@ void centred(int y, const char* s) { u8g2.drawStr((128 - u8g2.getStrWidth(s)) / 
 void topBar(const View& v, const char* title) {
   u8g2.setFont(u8g2_font_6x12_tr);
   u8g2.drawStr(0, 10, title);
-  if (v.batteryPercent < 0) return;
-  char b[8];
-  snprintf(b, sizeof b, "%d%%", v.batteryPercent);
+  if (v.batteryPercent < 0 && !v.charging) return;
+  char b[12];
+  if (v.charging) strlcpy(b, "CHG", sizeof b);
+  else snprintf(b, sizeof b, "%d%%", v.batteryPercent);
   u8g2.drawStr(110 - u8g2.getStrWidth(b), 10, b);
   u8g2.drawFrame(113, 2, 13, 8);
   u8g2.drawBox(126, 4, 2, 4);
-  u8g2.drawBox(115, 4, 9 * v.batteryPercent / 100, 4);
+  if (!v.charging) u8g2.drawBox(115, 4, 9 * v.batteryPercent / 100, 4);
 }
 
 void bigAndSmall(const char* big, const char* small) {

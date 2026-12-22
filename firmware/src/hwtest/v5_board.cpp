@@ -2,7 +2,8 @@
 // without the battery. Results show on the screen and on serial once a second:
 //   screen  found at 0x3C        buttons  held = 1
 //   mic     swing in mV: speak and it should jump (power is on pin D6)
-//   battery volts at the cell    card     size in MB
+//   battery volts at the cell, or "USB power" while plugged in: unplug with the
+//           battery fitted to read it                          card     size in MB
 #include <Arduino.h>
 #include <SD.h>
 #include <SPI.h>
@@ -22,6 +23,7 @@ void setup() {
   pinMode(PIN_REC, INPUT_PULLUP);
   pinMode(PIN_PWR, INPUT_PULLUP);
   pinMode(MIC_GAIN, INPUT);  // 60 dB
+  analogSetPinAttenuation(PIN_VBAT, ADC_2_5db);
   pinMode(PIN_MIC_POWER, OUTPUT);
   digitalWrite(PIN_MIC_POWER, HIGH);
 
@@ -41,12 +43,14 @@ void loop() {
     if (mv < lo) lo = mv;
     if (mv > hi) hi = mv;
   }
-  float vbat = analogReadMilliVolts(PIN_VBAT) * VBAT_DIVIDER / 1000.0f;
+  uint32_t pin = analogReadMilliVolts(PIN_VBAT);
+  bool usb = pin > VBUS_PRESENT_MV;  // the battery can't be read while plugged in
 
   char l[4][32];
   snprintf(l[0], sizeof l[0], "REC %d  PWR %d", digitalRead(PIN_REC) == LOW, digitalRead(PIN_PWR) == LOW);
   snprintf(l[1], sizeof l[1], "Mic %lu-%lu mV", (unsigned long)lo, (unsigned long)hi);
-  snprintf(l[2], sizeof l[2], "Battery %.2f V", vbat);
+  if (usb) snprintf(l[2], sizeof l[2], "USB power: yes");
+  else snprintf(l[2], sizeof l[2], "Battery %.2f V", pin * VBAT_DIVIDER / 1000.0f);
   snprintf(l[3], sizeof l[3], cardMb ? "Card %lu MB" : "Card NOT FOUND", (unsigned long)cardMb);
   Serial.printf("screen %s | %s | %s | %s | %s\n", screenOk ? "ok" : "NOT FOUND", l[0], l[1], l[2], l[3]);
   if (screenOk) {

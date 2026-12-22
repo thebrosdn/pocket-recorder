@@ -169,8 +169,8 @@ static const char SETTINGS_DEFAULT_TEXT[] =
 // Added to a v5 card that has no sync_key yet; %s is a random key.
 static const char SETTINGS_WIFI_TEXT[] =
     "\n"
-    "# Home Wi-Fi (2.4 GHz). The recorder joins it after each recording, or when you\n"
-    "# tap PWR, so your computer can fetch recordings. Leave the name empty for no Wi-Fi.\n"
+    "# Home Wi-Fi (2.4 GHz). The recorder joins it when plugged in to charge, after\n"
+    "# each recording, or when you tap PWR. Leave the name empty for no Wi-Fi.\n"
     "# The password is stored here as plain text.\n"
     "home_wifi_name =\n"
     "home_wifi_password =\n"

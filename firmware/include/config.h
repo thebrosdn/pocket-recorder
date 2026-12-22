@@ -11,7 +11,7 @@
 // and the mic powered from a pin so it is off in deep sleep.
 #define PIN_REC   1    // D0, REC button to GND, INPUT_PULLUP
 #define PIN_PWR   2    // D1, PWR button to GND, RTC capable (deep sleep wake)
-#define PIN_VBAT  3    // D2, battery voltage through 220k / 220k
+#define PIN_VBAT  3    // D2, battery through 1M / 220k; USB power lifts it above 2.6 V
 #define MIC_OUT   4    // D3 = ADC1 channel 3
 #define OLED_SDA  5    // D4
 #define OLED_SCL  6    // D5
@@ -19,7 +19,10 @@
 #define MIC_GAIN  44   // D7
 #define PIN_LED   -1   // no LED
 #define ADC_CHANNEL_NUM  3    // ADC1_CH3 = GPIO4 (D3)
-#define VBAT_DIVIDER     2.0f
+#define VBAT_DIVIDER     (1220.0f / 220.0f)
+// Unplugged the pin stays below 0.8 V, a logic low; plugged in it is a logic
+// high, so it can also wake the chip from deep sleep.
+#define VBUS_PRESENT_MV  950
 #else
 #define PIN_REC   1    // D0, REC button to GND, INPUT_PULLUP
 #define PIN_PWR   2    // D1, PWR button to GND, RTC capable (deep sleep wake)
@@ -149,6 +152,9 @@ enum MicGain : uint8_t {
 #define WIFI_JOIN_MS         12000    // give up when home Wi-Fi isn't found by then
 #define WIFI_AUTO_WINDOW_MS  120000   // after a recording: stay up this long without a download
 #define WIFI_MANUAL_WINDOW_MS 600000  // same, when turned on with PWR
+#define WIFI_CHARGE_WINDOW_MS 600000  // same, when started by plugging in to charge
+#define PLUG_CHECK_MS        250
+#define PLUG_SETTLE_MS       3000     // time for a computer to show itself, which gets the USB drive
 #define WIFI_HOSTNAME        "pocketrec"   // http://pocketrec.local/
 #define WIFI_USER            "recorder"    // the password is sync_key in SETTINGS.TXT
 

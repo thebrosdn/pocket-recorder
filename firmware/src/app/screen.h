@@ -12,6 +12,7 @@ enum Mode : uint8_t { IDLE, RECORDING, USB_DRIVE, WIFI_JOINING, WIFI_READY, WIFI
 struct View {
   Mode mode = IDLE;
   int batteryPercent = -1;      // negative = unknown
+  bool charging = false;        // shows CHG: the level can't be measured then
   uint32_t seconds = 0;         // recording length
   uint16_t marks = 0;
   int peak = 0;                 // 0..32767

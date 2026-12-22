@@ -141,7 +141,10 @@ bool configured() {
 }
 
 bool start(uint32_t windowMs) {
-  if (g_active) return true;
+  if (g_active) {
+    if (windowMs > g_windowMs) g_windowMs = windowMs;
+    return true;
+  }
   if (!configured()) return false;
   if (!g_routesSet) {
     g_routesSet = true;

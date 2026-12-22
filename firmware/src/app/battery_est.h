@@ -14,6 +14,7 @@ enum State : uint8_t { IDLE, RECORDING, CHARGING };
 void begin();                 // restores the figure; counts the deep sleep just ended
 void update(State s);         // call often from loop()
 void beforeSleep();           // saves the figure and the time sleep starts
+void setMeasured(int percent); // v5: replaces the count with a real reading
 void markFull();              // e.g. after a long charge
 float mahLeft();
 int percent();

@@ -19,6 +19,10 @@ struct Settings {
   bool usbDrive = true;
   int bassBoostDb = 4;         // low shelf, 0 .. 12 dB
   int batteryMah = 1250;       // LiPo capacity, 100 .. 10000
+  // v5 only: home Wi-Fi sync. Off until a name is set.
+  char wifiName[33] = "";
+  char wifiPassword[64] = "";  // empty = open network
+  char syncKey[33] = "";       // password a computer needs to fetch recordings
 };
 
 namespace settings_parse {
@@ -47,6 +51,13 @@ inline bool parseInt(const char* v, long lo, long hi, int& out) {
   long n = strtol(v, &end, 10);
   if (end == v || *trim(end) || n < lo || n > hi) return false;
   out = int(n);
+  return true;
+}
+
+inline bool parseText(const char* v, size_t lo, size_t hi, char* out) {
+  size_t n = strlen(v);
+  if (n < lo || n > hi) return false;
+  memcpy(out, v, n + 1);
   return true;
 }
 
@@ -106,7 +117,23 @@ inline bool parseLine(Settings& s, const char* line, char* err, size_t errLen) {
     snprintf(err, errLen, "battery_mah must be 100 to 10000");
     return false;
   }
-  // Wi-Fi sync was removed; older cards still have this line, so it is
+  if (!strcasecmp(key, "home_wifi_name")) {
+    if (parseText(val, 0, sizeof s.wifiName - 1, s.wifiName)) return true;
+    snprintf(err, errLen, "home_wifi_name must be at most 32 characters");
+    return false;
+  }
+  if (!strcasecmp(key, "home_wifi_password")) {
+    if (!*val || strlen(val) >= 8)
+      if (parseText(val, 0, sizeof s.wifiPassword - 1, s.wifiPassword)) return true;
+    snprintf(err, errLen, "home_wifi_password must be 8 to 63 characters, or empty");
+    return false;
+  }
+  if (!strcasecmp(key, "sync_key")) {
+    if (parseText(val, 8, sizeof s.syncKey - 1, s.syncKey)) return true;
+    snprintf(err, errLen, "sync_key must be 8 to 32 characters");
+    return false;
+  }
+  // The old access-point sync was removed; older cards still have this line, so it is
   // accepted and ignored rather than logged as an error.
   if (!strcasecmp(key, "wifi_password")) return true;
   snprintf(err, errLen, "unknown setting \"%s\"", key);
@@ -136,4 +163,19 @@ static const char SETTINGS_DEFAULT_TEXT[] =
     "usb_drive = yes\n"
     "\n"
     "# Battery size in mAh, for the battery estimate shown in the desktop app.\n"
+#ifdef BOARD_V5
+    "battery_mah = 500\n";
+
+// Added to a v5 card that has no sync_key yet; %s is a random key.
+static const char SETTINGS_WIFI_TEXT[] =
+    "\n"
+    "# Home Wi-Fi (2.4 GHz). The recorder joins it after each recording, or when you\n"
+    "# tap PWR, so your computer can fetch recordings. Leave the name empty for no Wi-Fi.\n"
+    "# The password is stored here as plain text.\n"
+    "home_wifi_name =\n"
+    "home_wifi_password =\n"
+    "# Fetching recordings needs user name \"recorder\" and this password.\n"
+    "sync_key = %s\n";
+#else
     "battery_mah = 1250\n";
+#endif

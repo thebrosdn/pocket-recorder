@@ -45,6 +45,7 @@ std::atomic<uint32_t> g_dataBytes{0};
 std::atomic<uint32_t> g_dropped{0};
 std::atomic<uint32_t> g_produced{0};
 uint32_t g_startMs = 0;
+std::atomic<int> g_peak{0};  // loudest sample since takePeak(), for the screen's meter
 
 // ---- DSP: FIR low pass + decimate -> one-pole high pass -> bass shelf ->
 // gain -> soft limit
@@ -167,6 +168,8 @@ size_t convertFrame(const uint8_t* raw, uint32_t len, int16_t* out) {
     // 12-bit samples scaled to 16-bit range; the high pass removes the bias.
     if (!g_dsp.decimate(float(p->type2.data) * 16.0f, x)) continue;
     out[n++] = g_dsp.process(x);
+    int mag = abs(int(out[n - 1]));
+    if (mag > g_peak) g_peak = mag;
   }
   return n;
 }
@@ -262,9 +265,11 @@ void writerTask(void*) {
 }  // namespace
 
 void applyMicGain() {
+#ifndef BOARD_V5
   // Mic power and ground share D3/D2 with jumper wires: never drive them.
   pinMode(MIC_GND_PIN, INPUT);
   pinMode(MIC_VDD_PIN, INPUT);
+#endif
 #if MIC_GAIN_PIN_USABLE
   switch (settings::get().micGainDb) {
     case 50:
@@ -382,6 +387,10 @@ float mark() {
   if (xQueueSend(g_marks, &t, 0) != pdTRUE) return -1;
   return t;
 }
+
+float seconds() { return float(g_sentSamples) / SAMPLE_RATE_HZ; }
+uint16_t markCount() { return g_markCount; }
+int takePeak() { return g_peak.exchange(0); }
 
 bool recording() { return g_recording; }
 bool failed() { return g_writeError || g_cardFull; }

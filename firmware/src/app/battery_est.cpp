@@ -89,6 +89,11 @@ void beforeSleep() {
   g_sleepStartUs = rtcNowUs();
 }
 
+void setMeasured(int percent) {
+  g_mah = capacity() * float(percent) / 100.0f;
+  clampCharge();
+}
+
 void markFull() {
   g_mah = capacity();
   save();
@@ -107,7 +112,11 @@ bool writeStatusFile() {
   if (!f) return false;
   f.printf(
       "# Written by the recorder each time it is plugged into a computer.\n"
+#ifdef BOARD_V5
+      "# Battery figures come from the battery voltage.\n"
+#else
       "# Battery figures are estimates: the recorder can't measure its battery.\n"
+#endif
       "battery_percent = %d\n"
       "battery_mah_left = %d\n"
       "battery_mah = %d\n"

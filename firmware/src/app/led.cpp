@@ -2,15 +2,16 @@
 
 #include "config.h"
 
-void StatusLed::begin(uint8_t pin) {
+void StatusLed::begin(int pin) {
   pin_ = pin;
+  if (pin_ < 0) return;
   pinMode(pin_, OUTPUT);
   lit_ = true;  // force the first write
   write(false);
 }
 
 void StatusLed::write(bool on) {
-  if (on == lit_) return;
+  if (pin_ < 0 || on == lit_) return;
   lit_ = on;
   digitalWrite(pin_, on ? HIGH : LOW);
 }
@@ -23,6 +24,7 @@ void StatusLed::flash(uint8_t count, uint16_t onMs, uint16_t offMs) {
 }
 
 void StatusLed::blinkBlocking(uint16_t onMs) {
+  if (pin_ < 0) return;
   write(true);
   delay(onMs);
   write(false);

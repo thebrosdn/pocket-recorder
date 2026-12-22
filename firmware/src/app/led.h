@@ -7,7 +7,7 @@ class StatusLed {
  public:
   enum Mode : uint8_t { OFF, SOLID, IDLE, SD_ERROR, USB_DRIVE };
 
-  void begin(uint8_t pin);
+  void begin(int pin);  // negative: this board has no LED
   void setMode(Mode m) { mode_ = m; }
   // Temporarily overrides the mode with `count` blinks.
   void flash(uint8_t count, uint16_t onMs, uint16_t offMs);
@@ -18,7 +18,7 @@ class StatusLed {
  private:
   void write(bool on);
 
-  uint8_t pin_ = 0;
+  int pin_ = -1;
   Mode mode_ = OFF;
   bool lit_ = false;
 

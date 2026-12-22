@@ -29,6 +29,10 @@ Stats stop();  // drains the buffer, writes the final header, closes the file
 // or a negative value if not recording or the queue is full.
 float mark();
 
+float seconds();       // length of the current recording so far
+uint16_t markCount();  // bookmarks written so far
+int takePeak();        // loudest sample (0..32767) since the last call
+
 bool recording();
 bool failed();  // an SD write failed or the card filled up during this recording
 

@@ -14,7 +14,7 @@ firmware/    PlatformIO project (Arduino core 3.x)
   src/hwtest/          bring-up sketches for the first three steps
 webapp/      phone app (Vite + TypeScript, installable to the Home Screen)
 companion/   notes.py: WAV -> transcript -> notes on a computer
-docs/        project brief
+docs/        project brief, v5 build sheet
 ```
 
 ## Firmware
@@ -82,7 +82,7 @@ is remounted. Bad lines are skipped and noted in `SYSTEM.LOG`.
 
 ### Battery estimate
 
-The board can't measure its battery, so the firmware counts charge instead: typical
+The v4 board can't measure its battery, so the firmware counts charge instead: typical
 currents for recording, idle and sleep, and charge added while plugged into a computer.
 Each time you plug in, it writes the estimate to `STATUS.TXT` (and `SYSTEM.LOG`), and the
 desktop app shows it. It drifts over time; a full charge from a computer pulls it back to
@@ -96,12 +96,52 @@ things writing to one card would corrupt it. Eject the drive in Explorer or Find
 unplug) and the recorder takes the card back, rereading it so deletions and settings
 changes take effect. If you plug in while recording, the drive appears once you stop.
 
-The recorder has no Wi-Fi: the radio is never switched on, which saves battery. The
+The v4 recorder has no Wi-Fi: the radio is never switched on, which saves battery. The
 USB drive is the only way to get recordings off it (or take the card out).
 
 Files are `REC0001.WAV`, `REC0002.WAV`, ... in the card root. The header is rewritten every
 5 s, so a dead battery loses at most the last few seconds. The companion script also reads
 files whose header was never finalised.
+
+### v5 board (screen and Wi-Fi)
+
+The v5 board has its own firmware, because its pins differ. Don't flash v5 images on a v4
+board or the other way round. Parts, pins and soldering order are in
+[docs/BUILD_SHEET_v5.md](docs/BUILD_SHEET_v5.md).
+
+| Step | Command | What to check |
+|---|---|---|
+| First power-up | `pio run -e test_v5 -t upload` | Screen shows buttons, mic level, battery volts (USB power while plugged in) and card size |
+| Recorder | `pio run -e recorder_v5 -t upload` | Record, sync, listen |
+
+Everything above still applies, with these differences:
+
+- A small screen replaces the LED. While recording it shows the time, mic level, room left
+  on the card, bookmarks and battery. It turns off after 10 s and any button lights it.
+- When the screen is dark, REC only lights it, so a knock in a pocket can't stop a
+  recording: press again to act. PWR still saves a bookmark on the first press.
+- The battery level is measured, except during a recording, when it is counted down, and
+  on USB power, when the screen shows CHG.
+  A 500 mAh battery is assumed (`battery_mah`).
+- The mic is switched off while the recorder sleeps.
+
+**Wi-Fi sync.** Plug into a computer once and fill in `home_wifi_name` and
+`home_wifi_password` in `SETTINGS.TXT` (2.4 GHz networks only), then eject. The recorder
+then joins that network when you plug it in to charge, even from sleep (ten minutes), for two
+minutes after each recording, and when you tap PWR while idle (ten minutes; tap again to
+stop). On a computer it becomes a USB drive instead. Open <http://pocketrec.local/>, or the address on
+the screen, and sign in as `recorder` with the `sync_key` from `SETTINGS.TXT`. Files can be
+downloaded, never changed or deleted. Pressing REC stops a transfer and starts recording.
+
+The Wi-Fi password sits in plain text on the card, and the page is plain HTTP, so use it
+only on a network you trust.
+
+| Address | Returns |
+|---|---|
+| `/api/info` | battery percent, sample rate, firmware date |
+| `/api/list` | recordings with sizes |
+| `/rec/REC0001.WAV` | a recording; `Range: bytes=N-` resumes |
+| `/rec/REC0001.MRK` | its bookmarks |
 
 ### How recording works
 

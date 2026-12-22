@@ -12,18 +12,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Settings parser tests
+      - name: Settings, screen text and battery curve tests
         working-directory: firmware/test_native
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -I../src/app test_settings.cpp -o test_settings
           ./test_settings
+          g++ -std=c++17 -Wall -Wextra -Werror -DBOARD_V5 -I../src/app test_settings.cpp -o test_settings_v5
+          ./test_settings_v5
+          g++ -std=c++17 -Wall -Wextra -Werror -I../src/app test_ui.cpp -o test_ui
+          ./test_ui
 
   build:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        env: [recorder, recorder_serial, test_blink, test_sd, test_adc, test_mic_scan]
+        env: [recorder, recorder_serial, test_blink, test_sd, test_adc, test_mic_scan, recorder_v5, test_v5]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -38,7 +42,7 @@ jobs:
         working-directory: firmware
         run: pio run -e ${{ matrix.env }}
       - name: Upload firmware image
-        if: matrix.env == 'recorder' || matrix.env == 'recorder_serial'
+        if: startsWith(matrix.env, 'recorder') || matrix.env == 'test_v5'
         uses: actions/upload-artifact@v4
         with:
           name: firmware-${{ matrix.env }}
